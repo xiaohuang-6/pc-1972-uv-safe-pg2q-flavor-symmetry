@@ -1,0 +1,18 @@
+{
+  "claim": "partial result",
+  "cpp17_status": "PASS",
+  "manifest": {
+    "checked": 11,
+    "present": true
+  },
+  "pg2_210_count": 13,
+  "pg2_320_certified_count": 5,
+  "pg2_321_hybrid_certified_count": 9,
+  "problem": "PC-1972",
+  "so_321_certified_count": 3,
+  "sympy_diff_zero": true,
+  "tamper_suite": {
+    "passed": 22,
+    "total": 22
+  }
+}

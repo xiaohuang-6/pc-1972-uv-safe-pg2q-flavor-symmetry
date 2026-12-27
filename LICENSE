@@ -1,0 +1,6 @@
+# PC-1972 Licensing
+
+- Code (`verify.py`, `verify.sh`, `pg2q_gy_verify.cpp`): Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+- Text and data (`proof.md`, `README.md`, `log.md`, `data/results.json`, `summary.json`, `check_output.txt`, `trace/events.jsonl`): Creative Commons Attribution 4.0 International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
+
+Contributor: Xiao Huang | Duke University | https://orcid.org/0000-0002-8680-7029 | xiaohuang-6
