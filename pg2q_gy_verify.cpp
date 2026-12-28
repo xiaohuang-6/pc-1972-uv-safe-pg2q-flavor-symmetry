@@ -630,6 +630,98 @@ int main() {
         assert(so2_stab == 1 && o2_ref == 0 && max_h < 1e-14L && min_acc > 1e-3L && res < 1e-13L);
     }
 
+    // 6b. SO(5) n=15 (7+8) trivial line-set stabilizer in O(2)/{+-I} + exact window + 3-2-1
+    {
+        for (int nw = 8; nw <= 16; ++nw) {
+            Rat b0w(11 * 3 - 2 * nw, 3);
+            Rat b1gw = Rat(34 * 9, 3) - Rat(14 * nw);
+            Rat rw = Rat(12) / (Rat(3) + Rat(5 * nw, 2));
+            Rat b1tw = b1gw + Rat(nw) * rw;
+            assert(b0w > Rat(0) && b1tw < Rat(0));
+            if (nw < 16) assert(b0w > Rat(1, 3));
+        }
+        const ld pi = std::acos(-1.0L);
+        const ld phi = 0.07L;
+        auto modpi = [&](ld x) { ld r = std::fmod(x, pi); return r < 0 ? r + pi : r; };
+        std::vector<ld> ts;
+        for (int k = 0; k < 7; ++k) ts.push_back(modpi(k * pi / 7.0L));
+        for (int k = 0; k < 8; ++k) ts.push_back(modpi(phi + k * pi / 8.0L));
+        std::sort(ts.begin(), ts.end());
+        int so2_stab = 0, o2_ref = 0;
+        for (int i = 0; i < 15; ++i) {
+            ld dphi = modpi(ts[i] - ts[0]);
+            std::vector<ld> rot(15);
+            for (int j = 0; j < 15; ++j) rot[j] = modpi(ts[j] + dphi);
+            std::sort(rot.begin(), rot.end());
+            ld md = 0; for (int j = 0; j < 15; ++j) md = std::max(md, std::abs(rot[j] - ts[j]));
+            if (md < 1e-11L) ++so2_stab;
+
+            ld rphi = modpi(ts[i] + ts[0]);
+            std::vector<ld> ref(15);
+            for (int j = 0; j < 15; ++j) ref[j] = modpi(-ts[j] + rphi);
+            std::sort(ref.begin(), ref.end());
+            ld mr = 0; for (int j = 0; j < 15; ++j) mr = std::max(mr, std::abs(ref[j] - ts[j]));
+            if (mr < 1e-11L) ++o2_ref;
+        }
+        ld max_h = 0;
+        for (int m : {2, 4, 6, 8, 10, 12}) {
+            cplx s = 0;
+            for (ld t : ts) s += cplx(std::cos(m * t), std::sin(m * t));
+            max_h = std::max(max_h, std::abs(s));
+        }
+        auto [a0, a, ay, al, res] = solve_so_321(5, 15);
+        std::cout << "SO_321 N=5 n=15 a211=" << a0 << " a321=" << a << " ay321=" << ay << " al321=" << al << " res=" << res << "\n";
+        std::cout << "SO5_7_8 so2_stab=" << so2_stab << " o2_ref=" << o2_ref << " max_h2to12=" << max_h << "\n";
+        assert(so2_stab == 1 && o2_ref == 0 && max_h < 1e-14L && res < 1e-13L);
+    }
+
+    // 6c. Asymmetric 7-line witness w^7 + c w^4 + cbar w^3 + 1 = 0, c = 0.3 + 0.4i (independent bisection!)
+    {
+        const ld pi = std::acos(-1.0L);
+        auto modpi = [&](ld x) { ld r = std::fmod(x, pi); return r < 0 ? r + pi : r; };
+        auto fpsi = [&](ld psi) {
+            return std::cos(3.5L * psi) + 0.3L * std::cos(0.5L * psi) - 0.4L * std::sin(0.5L * psi);
+        };
+        std::vector<ld> ts;
+        for (int k = 0; k < 7; ++k) {
+            ld lo = 2.0L * k * pi / 7.0L, hi = 2.0L * (k + 1) * pi / 7.0L;
+            ld flo = fpsi(lo), fhi = fpsi(hi);
+            assert(flo * fhi < 0.0L);
+            for (int it = 0; it < 100; ++it) {
+                ld mid = 0.5L * (lo + hi);
+                ld fm = fpsi(mid);
+                if (flo * fm <= 0.0L) { hi = mid; fhi = fm; }
+                else { lo = mid; flo = fm; }
+            }
+            ts.push_back(modpi(0.25L * (lo + hi)));
+        }
+        std::sort(ts.begin(), ts.end());
+        cplx m2 = 0, m4 = 0;
+        for (ld t : ts) {
+            m2 += cplx(std::cos(2.0L * t), std::sin(2.0L * t));
+            m4 += cplx(std::cos(4.0L * t), std::sin(4.0L * t));
+        }
+        int so2_stab = 0, o2_ref = 0;
+        for (int i = 0; i < 7; ++i) {
+            ld dphi = modpi(ts[i] - ts[0]);
+            std::vector<ld> rot(7);
+            for (int j = 0; j < 7; ++j) rot[j] = modpi(ts[j] + dphi);
+            std::sort(rot.begin(), rot.end());
+            ld md = 0; for (int j = 0; j < 7; ++j) md = std::max(md, std::abs(rot[j] - ts[j]));
+            if (md < 1e-6L) ++so2_stab;
+
+            ld rphi = modpi(ts[i] + ts[0]);
+            std::vector<ld> ref(7);
+            for (int j = 0; j < 7; ++j) ref[j] = modpi(-ts[j] + rphi);
+            std::sort(ref.begin(), ref.end());
+            ld mr = 0; for (int j = 0; j < 7; ++j) mr = std::max(mr, std::abs(ref[j] - ts[j]));
+            if (mr < 1e-6L) ++o2_ref;
+        }
+        std::cout << "N7_ASYM abs_M2=" << std::abs(m2) << " abs_M4=" << std::abs(m4)
+                  << " so2_stab=" << so2_stab << " o2_ref=" << o2_ref << "\n";
+        assert(std::abs(m2) < 1e-16L && std::abs(m4) < 1e-16L && so2_stab == 1 && o2_ref == 0);
+    }
+
     // 7. SO(101) n=544 weak-coupling control 3-2-1
     {
         auto [a0, a, ay, al, res] = solve_so_321(101, 544);

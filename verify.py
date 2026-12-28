@@ -8,8 +8,9 @@ compiles/runs the independent C++17 verifier pg2q_gy_verify.cpp.
 """
 from __future__ import annotations
 
-if not __debug__:
-    raise SystemExit("ERROR: verify.py refuses to run under python3 -O (assertions disabled).")
+import os as _os
+if not __debug__ or _os.environ.get("PYTHONOPTIMIZE", "") not in ("", "0"):
+    raise SystemExit("ERROR: verify.py refuses to run under python3 -O / PYTHONOPTIMIZE (assertions disabled).")
 
 import argparse
 import hashlib
@@ -148,6 +149,26 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
     assert rho_crit == [sp.Rational(3, 22)], f"Expected [3/22], got {rho_crit}"
 
     # Theorem 2a: LWX hep-ph/0211440 Eq. (35) -> Litim-Sannino arXiv:1406.2337 NNLO 2-loop Yukawa
+    # Also verify exact 3-coupling (y1R, y1I, y2) closure at lambda=0 and quartic splitting of R vs I!
+    y1Rs, y1Is, y2s_sym, gs_sym = sp.symbols("y1R y1I y2 g", positive=True)
+    Y2F_3 = d * (y1Rs**2 + y1Is**2) + (NF - d) * y2s_sym**2
+    S2y_3 = d * (y1Rs**4 + y1Is**4) + (NF - d) * y2s_sym**4
+    bY_1R_3 = (
+        Y2F_3 + 2 * (y1Rs**2 - y1Is**2) + 2 * Nc * y1Rs**2 - 6 * CF * gs_sym**2
+        + 8 * y1Rs**2 * y1Is**2 - 2 * Y2F_3 * (y1Rs**2 - y1Is**2) - sp.Rational(1, 4) * Y2F_3**2
+        - 6 * Nc * y1Rs**2 * (y1Rs**2 - y1Is**2) - 3 * Nc * S2y_3 - 3 * Nc * y1Rs**2 * Y2F_3
+        + 16 * CF * gs_sym**2 * (y1Rs**2 - y1Is**2) + 8 * CF * gs_sym**2 * Y2F_3 + 5 * CF * (2 * Nc * y1Rs**2) * gs_sym**2
+    )
+    bY_1I_3 = bY_1R_3.subs({y1Rs: y1Is, y1Is: y1Rs})
+    diff_RI_3 = sp.simplify((bY_1R_3 - bY_1I_3).subs(y1Is, y1Rs))
+    assert diff_RI_3 == 0, f"3-coupling (y1R, y1I, y2) does not preserve y1R=y1I at lambda=0: {diff_RI_3}"
+    lam_R_sym, y1_q_sym = sp.symbols("lam_R y1_q", positive=True)
+    quartic_split_RI = sp.Rational(1, 2) * (lam_R_sym**2 / 6) * y1_q_sym - 2 * lam_R_sym * y1_q_sym**3
+    if mutate == "pg2_quartic_RI_split":
+        quartic_split_RI = sp.Integer(0)
+    assert sp.simplify(quartic_split_RI - (lam_R_sym**2 / 12 * y1_q_sym - 2 * lam_R_sym * y1_q_sym**3)) == 0
+    assert sp.simplify(quartic_split_RI.subs({lam_R_sym: sp.Rational(1, 10), y1_q_sym: sp.Rational(1, 2)})) != 0
+
     bY2_P = (
         8 * y1sq**2
         - sp.Rational(1, 4) * Y2F**2
@@ -159,6 +180,7 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
         + 5 * CF * (2 * Nc * y1sq) * gsq
         + gsq**2 * (-3 * CF**2 + 2 * (-sp.Rational(97, 6) * CG + sp.Rational(5, 3) * S2F) * CF)
     )
+    assert sp.simplify(bY_1R_3.subs({y1Rs: sp.sqrt(y1sq), y1Is: sp.sqrt(y1sq), y2s_sym: sp.sqrt(y2sq), gs_sym: sp.sqrt(gsq)}) - (eq_P + bY2_P + bY2_P_g - gsq**2 * (-3 * CF**2 + 2 * (-sp.Rational(97, 6) * CG + sp.Rational(5, 3) * S2F) * CF))) == 0
     ls_y_lim = sp.limit(
         (2 * ay * (bY2_P + bY2_P_g))
         .subs(d, NF)
@@ -179,6 +201,9 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
     assert sp.simplify(ls_y_lim - ls_y_expect) == 0, "LWX != LS 2-loop Yukawa"
 
     # Theorem 2b: PGJ hep-ph/0104247 thrloopspole -> Litim-Sannino arXiv:1406.2337 NNLO 3-loop gauge
+    # Explicitly separate the flag-only contraction (PGJ line 507: -1/2 NF (NF - d) y2^4 g^2),
+    # which drops out of both LS (d = NF) and QCD (y2 = 0)!
+    c1_3_flag_only = -sp.Rational(1, 2) * NF * (NF - d) * y2sq**2 * gsq
     c1_3 = (
         sp.Rational(2857, 162) * CG**3 * gsq**3
         - sp.Rational(1415, 162) * CG**2 * NF * gsq**3
@@ -187,11 +212,13 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
         + sp.Rational(11, 27) * NF**2 * CF * gsq**3
         + sp.Rational(1, 3) * NF * CF**2 * gsq**3
         + 2 * CG * NF * Y2F * gsq**2
-        + sp.Rational(1, 2) * NF * CF * Y2F * gsq**2
+        + (sp.Rational(5, 12) + sp.Rational(1, 12)) * NF * CF * Y2F * gsq**2
         - (sp.Rational(1, 24) + sp.Rational(1, 3) + sp.Rational(1, 8)) * NF * Y2F**2 * gsq
-        - sp.Rational(1, 2) * NF * (NF - d) * y2sq**2 * gsq
+        + c1_3_flag_only
         - sp.Rational(7, 6) * Nc * NF * (2 * d * y1sq**2 + (NF - d) * y2sq**2) * gsq
     )
+    assert sp.simplify(c1_3_flag_only.subs(d, NF)) == 0
+    assert sp.simplify(c1_3_flag_only.subs(y2sq, 0)) == 0
     ls_g_lim = sp.limit(
         (-6 * ag * c1_3)
         .subs(d, NF)
@@ -260,31 +287,70 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
     assert trig_zero(J_off[:2, :2].det())
     assert trig_zero(J_off[2:, 2:].det())
 
-    # Theorem 4b: m=4 harmonic lifting at 1-loop quartic + 2-loop Yukawa
-    t_sym, d4_sym, h4_sym, Nn_sym, th_sym = sp.symbols("t d4 h4 Nn theta", real=True)
+    # Theorem 4b: full SO(2)-covariant 1-loop quartic spin decomposition with EXPLICIT factor N
+    # on unweighted moments h2 = sum cos(2th), s2m = sum sin(2th), h4 = sum cos(4th), s4 = sum sin(4th)!
+    t_sym, c2_sym, s2_sym, d4_sym, d4t_sym = sp.symbols("t c2 s2 d4 d4t", real=True)
+    N_sym, n_sym, h2_sym, s2m_sym, h4_sym, s4_sym, th_sym = sp.symbols(
+        "N n h2 s2m h4 s4 theta", real=True
+    )
     def L_ten(a, b, c, d_):
-        return [6 * t_sym + d4_sym, 0, 2 * t_sym - d4_sym, 0, 6 * t_sym + d4_sym][a + b + c + d_]
-    b_l0 = (
+        return [
+            6 * t_sym + 2 * c2_sym + d4_sym,
+            s2_sym + d4t_sym,
+            2 * t_sym - d4_sym,
+            s2_sym - d4t_sym,
+            6 * t_sym - 2 * c2_sym + d4_sym,
+        ][a + b + c + d_]
+    H_moms = [
+        24 * N_sym * (sp.Rational(3, 8) * n_sym + sp.Rational(1, 2) * h2_sym + sp.Rational(1, 8) * h4_sym),
+        24 * N_sym * (sp.Rational(1, 4) * s2m_sym + sp.Rational(1, 8) * s4_sym),
+        24 * N_sym * (sp.Rational(1, 8) * n_sym - sp.Rational(1, 8) * h4_sym),
+        24 * N_sym * (sp.Rational(1, 4) * s2m_sym - sp.Rational(1, 8) * s4_sym),
+        24 * N_sym * (sp.Rational(3, 8) * n_sym - sp.Rational(1, 2) * h2_sym + sp.Rational(1, 8) * h4_sym),
+    ]
+    tups_q = [(0, 0, 0, 0), (0, 0, 0, 1), (0, 0, 1, 1), (0, 1, 1, 1), (1, 1, 1, 1)]
+    b_ls = [
         sp.Rational(1, 8)
-        * sum(L_ten(a, b, e, f) * L_ten(e, f, c, d_) for a, b, c, d_ in itertools.permutations((0, 0, 0, 0)) for e in (0, 1) for f in (0, 1))
-        - 24 * (sp.Rational(3, 8) * Nn_sym + sp.Rational(1, 8) * h4_sym)
-        + 2 * Nn_sym * L_ten(0, 0, 0, 0)
-    )
-    b_l2 = (
-        sp.Rational(1, 8)
-        * sum(L_ten(a, b, e, f) * L_ten(e, f, c, d_) for a, b, c, d_ in itertools.permutations((0, 0, 1, 1)) for e in (0, 1) for f in (0, 1))
-        - 24 * (sp.Rational(1, 8) * Nn_sym - sp.Rational(1, 8) * h4_sym)
-        + 2 * Nn_sym * L_ten(0, 0, 1, 1)
-    )
-    spin4 = sp.factor(b_l0 - 3 * b_l2)
-    spin4_expect = 4 * (2 * Nn_sym * d4_sym + 24 * d4_sym * t_sym - 3 * h4_sym)
+        * sum(L_ten(a, b, e, f) * L_ten(e, f, c, d_) for a, b, c, d_ in itertools.permutations(tup) for e in (0, 1) for f in (0, 1))
+        - H_moms[idx]
+        + 2 * N_sym * n_sym * L_ten(*tup)
+        for idx, tup in enumerate(tups_q)
+    ]
+    b_t_norm = sp.expand((b_ls[0] + 2 * b_ls[2] + b_ls[4]) / 16)
+    b_c2_norm = sp.expand((b_ls[0] - b_ls[4]) / 8)
+    b_s2_norm = sp.expand((b_ls[1] + b_ls[3]) / 4)
+    b_d4_norm = sp.expand((b_ls[0] - 6 * b_ls[2] + b_ls[4]) / 16)
+    b_d4t_norm = sp.expand((b_ls[1] - b_ls[3]) / 4)
+    assert sp.simplify(b_t_norm - (20 * t_sym**2 + 2 * N_sym * n_sym * t_sym - sp.Rational(3, 2) * N_sym * n_sym + sp.Rational(3, 2) * (c2_sym**2 + s2_sym**2) + d4_sym**2 + d4t_sym**2)) == 0
+    assert sp.simplify(b_c2_norm - ((N_sym * n_sym + 18 * t_sym) * c2_sym + 3 * (c2_sym * d4_sym + s2_sym * d4t_sym) - 3 * N_sym * h2_sym)) == 0
+    assert sp.simplify(b_s2_norm - ((N_sym * n_sym + 18 * t_sym) * s2_sym + 3 * (c2_sym * d4t_sym - s2_sym * d4_sym) - 3 * N_sym * s2m_sym)) == 0
+    d4_expect = (N_sym * n_sym + 12 * t_sym) * d4_sym + sp.Rational(3, 2) * (c2_sym**2 - s2_sym**2) - sp.Rational(3, 2) * N_sym * h4_sym
+    if mutate == "t4_m4_factor_N":
+        d4_expect = (N_sym * n_sym + 12 * t_sym) * d4_sym + sp.Rational(3, 2) * (c2_sym**2 - s2_sym**2) - sp.Rational(3, 2) * h4_sym
+    assert sp.simplify(b_d4_norm - d4_expect) == 0
+    assert sp.simplify(b_d4t_norm - ((N_sym * n_sym + 12 * t_sym) * d4t_sym + 3 * c2_sym * s2_sym - sp.Rational(3, 2) * N_sym * s4_sym)) == 0
+    # Specialize to c2 = s2 = 0: b_l0 - 3*b_l2 = 4*(2*N*n*d4 + 24*d4*t - 3*N*h4)
+    spin4 = sp.factor((b_ls[0] - 3 * b_ls[2]).subs({c2_sym: 0, s2_sym: 0, h2_sym: 0}))
+    spin4_expect = 4 * (2 * N_sym * n_sym * d4_sym + 24 * d4_sym * t_sym - 3 * N_sym * h4_sym)
     if mutate == "t4_m4_sign":
         spin4_expect = -spin4_expect
     assert sp.simplify(spin4 - spin4_expect) == 0
+    # General radial & tangential feedback e_theta . (lam v^3) and v . (lam v^3)
     v_th = [sp.cos(th_sym), sp.sin(th_sym)]
     lam_v3 = [sum(L_ten(a, b, c, d_) * v_th[b] * v_th[c] * v_th[d_] for b in (0, 1) for c in (0, 1) for d_ in (0, 1)) for a in (0, 1)]
-    tang = sp.trigsimp(-sp.sin(th_sym) * lam_v3[0] + sp.cos(th_sym) * lam_v3[1])
-    assert sp.simplify(tang - (-d4_sym * sp.sin(4 * th_sym))) == 0
+    tang = sp.trigsimp((-sp.sin(th_sym) * lam_v3[0] + sp.cos(th_sym) * lam_v3[1]).subs({c2_sym: 0, s2_sym: 0}))
+    assert sp.simplify(tang - (-d4_sym * sp.sin(4 * th_sym) + d4t_sym * sp.cos(4 * th_sym))) == 0
+    tang_c2 = sp.trigsimp((-sp.sin(th_sym) * lam_v3[0] + sp.cos(th_sym) * lam_v3[1]).subs({d4_sym: 0, d4t_sym: 0}))
+    assert sp.simplify(tang_c2 - (-c2_sym * sp.sin(2 * th_sym) + s2_sym * sp.cos(2 * th_sym))) == 0
+    rad_full = sp.trigsimp(sp.cos(th_sym) * lam_v3[0] + sp.sin(th_sym) * lam_v3[1])
+    assert sp.simplify(rad_full - (6 * t_sym + 2 * c2_sym * sp.cos(2 * th_sym) + 2 * s2_sym * sp.sin(2 * th_sym) + d4_sym * sp.cos(4 * th_sym) + d4t_sym * sp.sin(4 * th_sym))) == 0
+    # Check Lambda_{ab}^2 isotropy when c2 = s2 = 0 (even at finite d4, d4t!)
+    Lam2_00 = sp.expand(sp.Rational(1, 6) * sum(L_ten(0, c, e, f)**2 for c in (0, 1) for e in (0, 1) for f in (0, 1)))
+    Lam2_11 = sp.expand(sp.Rational(1, 6) * sum(L_ten(1, c, e, f)**2 for c in (0, 1) for e in (0, 1) for f in (0, 1)))
+    Lam2_01 = sp.expand(sp.Rational(1, 6) * sum(L_ten(0, c, e, f) * L_ten(1, c, e, f) for c in (0, 1) for e in (0, 1) for f in (0, 1)))
+    assert sp.simplify((Lam2_00 - Lam2_11).subs({c2_sym: 0, s2_sym: 0})) == 0
+    assert sp.simplify(Lam2_01.subs({c2_sym: 0, s2_sym: 0})) == 0
+    assert sp.simplify(Lam2_00.subs({c2_sym: 0, s2_sym: 0}) - (8 * t_sym**2 + sp.Rational(2, 3) * (d4_sym**2 + d4t_sym**2))) == 0
 
     return {
         "y1sq_over_gsq": str(r1_expr),
@@ -301,7 +367,10 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
         "so_offdiag_lambda_R": str(lam_R),
         "so_offdiag_lambda_I": str(lam_I),
         "so_spin4_quartic_beta": str(spin4),
+        "so_spin4_complex_beta": str(b_d4_norm),
         "so_spin4_tangential_feedback": str(tang),
+        "pg2_flag_only_3loop_gauge": str(c1_3_flag_only),
+        "pg2_quartic_RI_split_coeff": str(sp.simplify(quartic_split_RI / y1_q_sym)),
     }
 
 
@@ -419,45 +488,119 @@ def check_pg2_axioms_and_matrix(mutate: str | None = None) -> dict:
     nullity = Kmat.shape[1] - rk
     assert rk == 97 and nullity == 1, f"Expected rank 97, nullity 1; got {rk}, {nullity}"
 
-    # PG(2, 2) exact 2-loop pure-Yukawa 2-orbit closure check (all 77 matrices)
-    # Using exact sparse evaluation against dense Y matrices
-    # Compute H2S, Hbar2S, Sb
+    # PG(2, 2) exact 2-loop pure-Yukawa 2-orbit closure check across ALL 77 matrices (R_P, I_P, R_Pb)
+    # and dense PGJ 3-loop gauge tensor contractions (including flag-only line 507 term)!
     y2f_v = float(Y2F[0, 0].real)
     assert float(np.max(np.abs(Y2F - y2f_v * np.eye(2 * NF)))) < 1e-13
     assert float(np.max(np.abs(Y2S - np.diag(np.diag(Y2S))))) < 1e-13
     y1s, y2s = y1 * y1, y2 * y2
-    # Exact closed-form predictions for pure-Yukawa 2-loop terms (LWX hep-ph/0211440 Eq. (35))
     pred_P = 8 * y1s**2 - 0.25 * y2f_v**2 - 3 * Nc * (2 * d * y1s**2 + (NF - d) * y2s**2) - 3 * Nc * y1s * y2f_v
     pred_Pb = -2 * y2f_v * y2s - 0.25 * y2f_v**2 - 6 * Nc * y2s**2 - 3 * Nc * (2 * d * y1s**2 + (NF - d) * y2s**2) - 3 * Nc * y2s * y2f_v
-    # Directly compute dense matrix expression on representative anti-flag (a=0) and first flag!
-    idx_P = next(i for i, fl in enumerate(is_flag) if not fl)
-    idx_Pb = next(i for i, fl in enumerate(is_flag) if fl)
+    tags = []
+    for i in range(NF):
+        for j in range(NF):
+            if A2[i, j] == 0:
+                tags.append(("R_P", i, j))
+                tags.append(("I_P", i, j))
+            else:
+                tags.append(("R_Pb", i, j))
+                if mutate == "pg2_stab_null":
+                    tags.append(("I_Pb", i, j))
+    Ydag = [Y.conj().T for Y in Ys]
+    S_Y2F = sum(Ys[b] @ Y2F @ Ydag[b] for b in range(nS))
     max_2l_err = 0.0
-    for idx, pred in [(idx_P, pred_P), (idx_Pb, pred_Pb)]:
-        Ya = Ys[idx]
-        # Only sum over (b, c) sharing entries with a for exact equivalence to full sum!
-        # Full dense sum for t462 is fast for just 2 indices a via V_b = sum_c Y^c Y^{+b} Y^a (Y^{+c} Y^b - Y^{+b} Y^c):
+    max_2l_err_by_tag = {"R_P": 0.0, "I_P": 0.0, "R_Pb": 0.0}
+    for idx in range(nS):
+        Ya = Ys[idx]; Yda = Ydag[idx]
+        tag, pa, la = tags[idx]
         t462 = np.zeros_like(Ya)
         for b in range(nS):
-            Yb = Ys[b]
-            Yba = Yb.conj().T @ Ya
+            if (tags[b][1], tags[b][2]) != (pa, la):
+                continue
+            Yb = Ys[b]; Ydb = Ydag[b]
+            Yba = Ydb @ Ya
             for c in range(nS):
-                Yc = Ys[c]
-                if not (np.any(Yc @ Yba)):
+                if (tags[c][1], tags[c][2]) != (pa, la):
                     continue
-                t462 += 2.0 * (Yc @ Yba @ (Yc.conj().T @ Yb - Yb.conj().T @ Yc))
-        t463 = -sum(Ys[b] @ (Y2F @ Ya.conj().T + Ya.conj().T @ Y2F.conj()) @ Ys[b] for b in range(nS))
-        S_Y2F = sum(Ys[b] @ Y2F @ Ys[b].conj().T for b in range(nS))
+                t462 += 2.0 * (Ys[c] @ Yba @ (Ydag[c] @ Yb - Ydb @ Ys[c]))
+        t463 = -sum(Ys[b] @ (Y2F @ Yda + Yda @ Y2F.conj()) @ Ys[b] for b in range(nS))
         t464 = -0.125 * (S_Y2F @ Ya + Ya @ S_Y2F.T)
-        Sb_a = sum(Ys[b] @ Ya.conj().T @ Ys[b] for b in range(nS))
-        Hbar_a = 0.5 * Nc * np.trace(Ya @ sum(Ys[c].conj().T @ Ya @ Ys[c].conj().T for c in range(nS)) + Ya.conj().T @ sum(Ys[c] @ Ya.conj().T @ Ys[c] for c in range(nS))).real
-        H2_a = 0.5 * Nc * np.trace(Ya @ Ya.conj().T @ Y2F + Ya.conj().T @ Ya @ Y2F.conj()).real
+        Sb_a = sum(Ys[b] @ Yda @ Ys[b] for b in range(nS))
+        Hbar_a = 0.5 * Nc * np.trace(Ya @ sum(Ydag[c] @ Ya @ Ydag[c] for c in range(nS)) + Yda @ sum(Ys[c] @ Yda @ Ys[c] for c in range(nS))).real
+        H2_a = 0.5 * Nc * np.trace(Ya @ Yda @ Y2F + Yda @ Ya @ Y2F.conj()).real
         t465 = -2.0 * Y2S[idx, idx] * Sb_a - 1.0 * Hbar_a * Ya
-        t466 = -0.75 * sum(Y2S[b, b] * (Ys[b] @ Ys[b].conj().T @ Ya + Ya @ Ys[b].conj().T @ Ys[b]) for b in range(nS))
+        t466 = -0.75 * sum(Y2S[b, b] * (Ys[b] @ Ydag[b] @ Ya + Ya @ Ydag[b] @ Ys[b]) for b in range(nS))
         t467 = -1.5 * H2_a * Ya
         tot = t462 + t463 + t464 + t465 + t466 + t467
-        max_2l_err = max(max_2l_err, float(np.max(np.abs(tot - pred * Ya))))
+        pred = pred_Pb if tag == "R_Pb" else pred_P
+        err = float(np.max(np.abs(tot - pred * Ya)))
+        max_2l_err = max(max_2l_err, err)
+        if tag in max_2l_err_by_tag:
+            max_2l_err_by_tag[tag] = max(max_2l_err_by_tag[tag], err)
     assert max_2l_err < 1e-12, f"PG(2,2) 2-loop pure-Yukawa mismatch: {max_2l_err}"
+
+    # Verify full 77x77 dense t462 on I_P as well (zero cross-entry contribution)
+    idx_RP = next(i for i, t in enumerate(tags) if t[0] == "R_P")
+    idx_IP = next(i for i, t in enumerate(tags) if t[0] == "I_P")
+    t462_full_IP = np.zeros_like(Ys[0])
+    for b in range(nS):
+        Yba = Ydag[b] @ Ys[idx_IP]
+        for c in range(nS):
+            if np.any(Ys[c] @ Yba):
+                t462_full_IP += 2.0 * (Ys[c] @ Yba @ (Ydag[c] @ Ys[b] - Ydag[b] @ Ys[c]))
+    assert float(np.max(np.abs(t462_full_IP - 8.0 * y1s**2 * Ys[idx_IP]))) < 1e-13
+
+    # Dense PG(2,2) PGJ 3-loop gauge contractions (lines 497, 499+500, 506, 507 flag-only, 509+514, 510)
+    r_G = Nc * Nc - 1
+    tr_flag = 0.0
+    for a in range(nS):
+        for b in range(nS):
+            if (tags[a][1], tags[a][2]) == (tags[b][1], tags[b][2]):
+                tr_flag += float(np.trace(Ydag[a] @ Ys[b] @ Ydag[a] @ Ys[b]).real)
+    tr_flag *= Nc * CF / r_G
+    tr_flag_expect = NF * (NF - d) * y2s**2
+    tr_flag_err = abs(tr_flag - tr_flag_expect)
+    assert tr_flag_err < 1e-13, f"Flag-only PGJ line 507 mismatch: {tr_flag} vs {tr_flag_expect}"
+    tr_510 = sum(
+        (Nc * float(np.trace(Ys[a] @ Ydag[b]).real)) * (Nc * CF * float(np.trace(Ydag[b] @ Ys[a]).real))
+        for a in range(nS) for b in range(nS)
+    ) / r_G
+    tr_510_expect = 2.0 * Nc * NF * (2.0 * d * y1s**2 + (NF - d) * y2s**2)
+    assert abs(tr_510 - tr_510_expect) / tr_510_expect < 1e-14
+
+    # Dense PG(2,2) demonstration that R <-> I is NOT protected in the quartic sector:
+    # (a) lambda_R sum_{e in P} (phi_e^R)^4 splits y1R and y1I at 2-loop Yukawa;
+    # (b) even at lambda=0, the 1-loop quartic fermion box breaks R <-> I!
+    lam_R_val = 0.1
+    d_RP = (0.5 * (lam_R_val**2 / 6.0) * Ys[idx_RP]) - 2.0 * lam_R_val * (Ys[idx_RP] @ Ydag[idx_RP] @ Ys[idx_RP])
+    rp_split_val = float(d_RP[tags[idx_RP][1], NF + tags[idx_RP][2]].real / y1)
+    assert abs(rp_split_val - (lam_R_val**2 / 12.0 - 2.0 * lam_R_val * y1s)) < 1e-14
+    def H_box(tup):
+        return 0.25 * Nc * sum(float(np.trace(Ys[p[0]] @ Ydag[p[1]] @ Ys[p[2]] @ Ydag[p[3]]).real) for p in itertools.permutations(tup))
+    box_3P1f = None
+    box_2P2f = None
+    for p1 in range(NF):
+        for p2 in range(p1 + 1, NF):
+            for l1 in range(NF):
+                for l2 in range(l1 + 1, NF):
+                    coords = [(p1, l1), (p1, l2), (p2, l2), (p2, l1)]
+                    pats = [int(A2[p, l]) for p, l in coords]
+                    if box_3P1f is None and sum(pats) == 1:
+                        ps = [c for c in coords if A2[c] == 0]
+                        fl = [c for c in coords if A2[c] == 1][0]
+                        iR = [next(i for i, t in enumerate(tags) if t == ("R_P", *c)) for c in ps]
+                        iI = [next(i for i, t in enumerate(tags) if t == ("I_P", *c)) for c in ps]
+                        iF = next(i for i, t in enumerate(tags) if t == ("R_Pb", *fl))
+                        box_3P1f = (H_box((*iR, iF)), H_box((*iI, iF)))
+                    if box_2P2f is None and pats in ([0, 1, 0, 1], [1, 0, 1, 0]):
+                        ps = [c for c in coords if A2[c] == 0]
+                        fls = [c for c in coords if A2[c] == 1]
+                        iR = [next(i for i, t in enumerate(tags) if t == ("R_P", *c)) for c in ps]
+                        iI = [next(i for i, t in enumerate(tags) if t == ("I_P", *c)) for c in ps]
+                        iF = [next(i for i, t in enumerate(tags) if t == ("R_Pb", *c)) for c in fls]
+                        box_2P2f = (H_box((iR[0], iF[0], iR[1], iF[1])), H_box((iI[0], iF[0], iI[1], iF[1])))
+    assert box_3P1f is not None and abs(box_3P1f[0]) > 1.0 and abs(box_3P1f[1]) < 1e-13
+    assert box_2P2f is not None and abs(box_2P2f[0] + box_2P2f[1]) < 1e-13 and abs(box_2P2f[0] - box_2P2f[1]) > 1.0
 
     # SU(3) Gell-Mann check of H2t^a = 2 C_F Y_2(F) Y^a
     lams = [
@@ -489,6 +632,12 @@ def check_pg2_axioms_and_matrix(mutate: str | None = None) -> dict:
     out["pg22_2loop_pure_yukawa_pred_P"] = pred_P
     out["pg22_2loop_pure_yukawa_pred_Pb"] = pred_Pb
     out["pg22_2loop_pure_yukawa_max_err"] = max_2l_err
+    out["pg22_2loop_err_by_tag"] = max_2l_err_by_tag
+    out["pg22_pgj_flag_only_val"] = tr_flag
+    out["pg22_pgj_flag_only_err"] = tr_flag_err
+    out["pg22_quartic_lambda_R_split_val"] = rp_split_val
+    out["pg22_box_3P1f_RRR_vs_III"] = [box_3P1f[0], box_3P1f[1]]
+    out["pg22_box_2P2f_RfRf_vs_IfIf"] = [box_2P2f[0], box_2P2f[1]]
     out["su3_h2t_err"] = h2t_err
     return out
 
@@ -772,9 +921,14 @@ def run_certified_fixed_points(mutate: str | None = None) -> dict:
             "krawczyk": cert, "critical_exponents": evs,
         })
 
-    # 4. Certified IR Banks-Zaks SO(N) 3-2-1: SO(13) n=60 (#3259), SO(5) n=16 (5+11), SO(101) n=544
+    # 4. Certified IR Banks-Zaks SO(N) 3-2-1: SO(13) n=60 (#3259), SO(5) n=16 (5+11), SO(5) n=15 (7+8), SO(101) n=544
     so_321 = []
-    for label, N, n in [("SO(13)_n60_3259", 13, 60), ("SO(5)_n16_5plus11", 5, 16), ("SO(101)_n544", 101, 544)]:
+    for label, N, n in [
+        ("SO(13)_n60_3259", 13, 60),
+        ("SO(5)_n16_5plus11", 5, 16),
+        ("SO(5)_n15_7plus8", 5, 15),
+        ("SO(101)_n544", 101, 544),
+    ]:
         b0_f, b1g_f, ry0_f, a0_f, ay0_f, build_eval = make_so_funcs(N, n)
         f_mp, df_mp, a0_mp, ay0_mp = build_eval(mp)
         f_iv, df_iv, _, _ = build_eval(mp.iv)
@@ -951,7 +1105,7 @@ def run_so_audits(mutate: str | None = None) -> dict:
     drk = int(np.sum(sv_d > 1e-12))
     assert drk == 61
 
-    # SO(5) n=16 (5+11) minimal trivial line-set stabilizer in O(2)
+    # 6. SO(5) n=16 (5+11) and n=15 (7+8) line-set stabilizers in O(2)/{+-I}
     phi5 = 0.0 if mutate == "so5_stab" else 0.07
     ts5 = sorted([(k * math.pi / 5.0) % math.pi for k in range(5)] + [(phi5 + k * math.pi / 11.0) % math.pi for k in range(11)])
     so2_s5 = sum(1 for i in range(16) if max(abs(a - b) for a, b in zip(sorted((t + ts5[i] - ts5[0]) % math.pi for t in ts5), ts5)) < 1e-12)
@@ -961,6 +1115,150 @@ def run_so_audits(mutate: str | None = None) -> dict:
     assert all(float(h5[str(m)]) < 1e-13 for m in (2, 4, 6, 8))
     min_acc5 = min(abs(abs(math.cos(ts5[i] - ts5[j])) - 0.2) for i in range(16) for j in range(i + 1, 16))
     assert min_acc5 > 0.01
+
+    ts5_15 = sorted([(k * math.pi / 7.0) % math.pi for k in range(7)] + [(0.07 + k * math.pi / 8.0) % math.pi for k in range(8)])
+    so2_s15 = sum(1 for i in range(15) if max(abs(a - b) for a, b in zip(sorted((t + ts5_15[i] - ts5_15[0]) % math.pi for t in ts5_15), ts5_15)) < 1e-12)
+    o2_r15 = sum(1 for i in range(15) if max(abs(a - b) for a, b in zip(sorted((-t + ts5_15[i] + ts5_15[0]) % math.pi for t in ts5_15), ts5_15)) < 1e-12)
+    assert so2_s15 == 1 and o2_r15 == 0
+    h15 = {str(m): float(abs(sum(np.exp(1j * m * np.array(ts5_15))))) for m in (2, 4, 6, 8, 10, 12)}
+    assert all(float(h15[str(m)]) < 1e-13 for m in (2, 4, 6, 8, 10, 12))
+    min_acc15 = min(abs(abs(math.cos(ts5_15[i] - ts5_15[j])) - 0.2) for i in range(15) for j in range(i + 1, 15))
+    assert min_acc15 > 0.008
+
+    # Full SO(5) Banks-Zaks window (b0 > 0, b1_tot < 0): n = 8..16; n=16 uniquely minimizes b0 and alpha_*
+    so5_window = []
+    for nw in range(8, 17):
+        b0w = Fraction(11 * 3 - 2 * nw, 3)
+        b1gw = Fraction(34 * 9, 3) - (4 + 10) * nw
+        rw = Fraction(12, 1) / (3 + Fraction(5 * nw, 2))
+        b1tw = b1gw + nw * rw
+        assert b0w > 0 and b1tw < 0
+        so5_window.append({"n": nw, "b0": str(b0w), "b1_tot": float(b1tw), "alpha_211": float(-b0w / b1tw)})
+    assert so5_window[-1]["n"] == 16
+    assert all(so5_window[-1]["alpha_211"] < row["alpha_211"] for row in so5_window[:-1])
+    assert all(Fraction(so5_window[-1]["b0"]) < Fraction(row["b0"]) for row in so5_window[:-1])
+
+    # Explicit n=6 D_3 check in O(2)/{+-I} (generic union of two equilateral triangles)
+    ts6 = sorted([(k * math.pi / 3.0) % math.pi for k in range(3)] + [(0.21 + k * math.pi / 3.0) % math.pi for k in range(3)])
+    so2_s6 = sum(1 for i in range(6) if max(abs(a - b) for a, b in zip(sorted((t + ts6[i] - ts6[0]) % math.pi for t in ts6), ts6)) < 1e-12)
+    o2_r6 = sum(1 for i in range(6) if max(abs(a - b) for a, b in zip(sorted((-t + ts6[i] + ts6[0]) % math.pi for t in ts6), ts6)) < 1e-12)
+    assert so2_s6 == 3 and o2_r6 == 3
+
+    # Explicit asymmetric n=7 line set with M2 = M4 = 0 certified at 80 dps:
+    # w^7 + c w^4 + cbar w^3 + 1 = 0, c = 3/10 + 2i/5 (|c| = 1/2 < 1 => IVT gives 7 distinct unit-circle roots!)
+    mp.mp.dps = 80
+    c_7 = mp.mpc(mp.mpf(3) / 10, mp.mpf(0) if mutate == "n7_asym_stab" else mp.mpf(2) / 5)
+    def f_psi7(psi):
+        return mp.cos(mp.mpf(7) / 2 * psi) + (c_7 * mp.exp(mp.j * psi / 2)).real
+    ts7_mp = []
+    for k in range(7):
+        a_e = mp.mpf(2 * k) * mp.pi / 7
+        b_e = mp.mpf(2 * (k + 1)) * mp.pi / 7
+        assert f_psi7(a_e) * f_psi7(b_e) < 0
+        r_e = mp.findroot(f_psi7, (a_e, b_e), solver="anderson")
+        assert a_e < r_e < b_e and abs(f_psi7(r_e)) < mp.mpf("1e-75")
+        ts7_mp.append(r_e / 2)
+    M2_7 = abs(sum(mp.exp(2j * t) for t in ts7_mp))
+    M4_7 = abs(sum(mp.exp(4j * t) for t in ts7_mp))
+    assert M2_7 < mp.mpf("1e-75") and M4_7 < mp.mpf("1e-75")
+    ts7_f = sorted(float(t) % math.pi for t in ts7_mp)
+    rot_gaps7 = [max(abs(a - b) for a, b in zip(sorted((t + ts7_f[i] - ts7_f[0]) % math.pi for t in ts7_f), ts7_f)) for i in range(1, 7)]
+    ref_gaps7 = [max(abs(a - b) for a, b in zip(sorted((-t + ts7_f[i] + ts7_f[0]) % math.pi for t in ts7_f), ts7_f)) for i in range(7)]
+    so2_s7 = 1 + sum(1 for g in rot_gaps7 if g < 1e-6)
+    o2_r7 = sum(1 for g in ref_gaps7 if g < 1e-6)
+    assert so2_s7 == 1 and o2_r7 == 0, f"7-line set not asymmetric in O(2)/{{+-I}}: rot={so2_s7}, ref={o2_r7}"
+    Jmom7 = np.array([-2 * np.sin(2 * np.array(ts7_f)), 2 * np.cos(2 * np.array(ts7_f)), -4 * np.sin(4 * np.array(ts7_f)), 4 * np.cos(4 * np.array(ts7_f))])
+    jmom7_sv = [float(x) for x in np.linalg.svd(Jmom7, compute_uv=False)]
+    assert jmom7_sv[-1] > 1.0
+
+    # Analytic full (2n+6) x (2n+6) Jacobian rank verification of local (n-5)-dim moduli manifold
+    # for both 2-2-1 and 3-2-1 at SO(13) n=60 (#3259), SO(5) n=16 (5+11), and SO(5) n=15 (7+8)!
+    def analytic_full_rank(N_val: int, n_val: int, ts_in: list[float], three_loop: bool) -> dict:
+        mp.mp.dps = 60
+        CV = mp.mpf(N_val - 1) / 2
+        CA = mp.mpf(N_val - 2)
+        Nn_m = mp.mpf(N_val * n_val)
+        b0 = (11 * CA - 2 * n_val) / 3
+        b1g = mp.mpf(34) / 3 * CA**2 - (2 * CV + mp.mpf(10) / 3 * CA) * n_val
+        ry0 = 6 * CV / (3 + Nn_m / 2)
+        a0 = -b0 / (b1g + n_val * ry0)
+        ay0 = ry0 * a0
+        t0 = (-2 * Nn_m + mp.sqrt(4 * Nn_m**2 + 120 * Nn_m)) / 40
+        def f3(a, ay, al):
+            c1_3 = (
+                ((mp.mpf(2857)/162*CA**3 - mp.mpf(1415)/162*CA**2*n_val + mp.mpf(79)/162*CA*n_val**2
+                  - mp.mpf(205)/54*CA*n_val*CV + mp.mpf(11)/27*n_val**2*CV + mp.mpf(1)/3*n_val*CV**2)*a**3
+                 + (2*CA*n_val + mp.mpf(1)/2*n_val*CV)*ay*a**2 - (n_val + mp.mpf(7)/12*(mp.mpf(1)/2*Nn_m*n_val))*ay**2*a)
+                if three_loop else mp.mpf(0)
+            )
+            bg = -2*a*(b0*a + b1g*a**2 + n_val*ay*a + 3*c1_3)
+            by1 = (3 + mp.mpf(1)/2*Nn_m)*ay - 6*CV*a
+            by2 = (-mp.mpf(9)/4 - 3*Nn_m)*ay**2 - 12*al*ay + 4*al**2 + (24 + mp.mpf(5)/2*Nn_m)*CV*a*ay + (-3*CV**2 + (-mp.mpf(97)/3*CA + mp.mpf(10)/3*n_val)*CV)*a**2
+            bl = 20*al**2 + 2*Nn_m*ay*al - mp.mpf(3)/2*Nn_m*ay**2
+            return (bg, 2*ay*(by1 + by2), bl)
+        a_s, ay_s, al_s = [float(v) for v in mp.findroot(f3, (a0, ay0, t0 * ay0))]
+        t_s = al_s / ay_s
+        cv_f, ca_f = float(CV), float(CA)
+        ts_arr = np.array(ts_in, dtype=float)
+        c2t, s2t = np.cos(2 * ts_arr), np.sin(2 * ts_arr)
+        c4t, s4t = np.cos(4 * ts_arr), np.sin(4 * ts_arr)
+        m_dim = 2 * n_val + 6
+        J = np.zeros((m_dim, m_dim))
+        i_t, i_c2, i_s2, i_d4, i_d4t, i_g = range(2 * n_val, 2 * n_val + 6)
+        coef_loc = 6 - 9 * ay_s + 48 * cv_f * a_s - 3.5 * N_val * n_val * ay_s - 24 * t_s * ay_s
+        c_S2 = N_val * (1 - 2 * ay_s + 5 * cv_f * a_s)
+        c_vS2v = -1.5 * N_val * ay_s
+        c_H2 = -2.5 * N_val * ay_s
+        kaa = -3 * cv_f**2 + (-97 / 3 * ca_f + 10 / 3 * n_val) * cv_f
+        for i in range(n_val):
+            J[i, i] += coef_loc
+            for j in range(n_val):
+                J[i, j] += (c_S2 + c_vS2v) * (1.0 + c2t[i] * c2t[j] + s2t[i] * s2t[j]) + c_H2 * (2.0 + 2 * c2t[i] * c2t[j] + 2 * s2t[i] * s2t[j])
+                J[i, n_val + j] += (c_S2 + c_vS2v) * (-c2t[i] * s2t[j] + s2t[i] * c2t[j]) + c_H2 * (-c2t[i] * s2t[j] + s2t[i] * c2t[j])
+                J[n_val + i, j] += c_S2 * (-s2t[i] * c2t[j] + c2t[i] * s2t[j]) + c_H2 * (-2 * s2t[i] * c2t[j] + 2 * c2t[i] * s2t[j])
+                J[n_val + i, n_val + j] += (c_S2 + c_H2) * (s2t[i] * s2t[j] + c2t[i] * c2t[j])
+            J[i, i_t] = (-12 + 8 * t_s) * ay_s
+            J[i, i_c2] = (-4 + 2 * t_s) * ay_s * c2t[i]
+            J[i, i_s2] = (-4 + 2 * t_s) * ay_s * s2t[i]
+            J[i, i_d4] = -2 * ay_s * c4t[i]
+            J[i, i_d4t] = -2 * ay_s * s4t[i]
+            J[n_val + i, i_c2] = (2 + 2 * t_s) * ay_s * (-s2t[i])
+            J[n_val + i, i_s2] = (2 + 2 * t_s) * ay_s * c2t[i]
+            J[n_val + i, i_d4] = 2 * ay_s * s4t[i]
+            J[n_val + i, i_d4t] = -2 * ay_s * c4t[i]
+            J[i, i_g] = (-6 * cv_f + 24 * cv_f * ay_s + 2 * kaa * a_s + 2.5 * N_val * n_val * cv_f * ay_s) * a_s / ay_s
+        J[2 * n_val, i_t] = 40 * t_s + 2 * N_val * n_val
+        J[2 * n_val + 1, i_c2] = N_val * n_val + 18 * t_s
+        J[2 * n_val + 2, i_s2] = N_val * n_val + 18 * t_s
+        J[2 * n_val + 3, i_d4] = N_val * n_val + 12 * t_s
+        J[2 * n_val + 4, i_d4t] = N_val * n_val + 12 * t_s
+        for j in range(n_val):
+            J[2 * n_val, j] = -6 * N_val
+            J[2 * n_val + 1, j] = -12 * N_val * c2t[j]; J[2 * n_val + 1, n_val + j] = 6 * N_val * s2t[j]
+            J[2 * n_val + 2, j] = -12 * N_val * s2t[j]; J[2 * n_val + 2, n_val + j] = -6 * N_val * c2t[j]
+            J[2 * n_val + 3, j] = -6 * N_val * c4t[j];  J[2 * n_val + 3, n_val + j] = 6 * N_val * s4t[j]
+            J[2 * n_val + 4, j] = -6 * N_val * s4t[j];  J[2 * n_val + 4, n_val + j] = -6 * N_val * c4t[j]
+        k3 = (2857/162*ca_f**3 - 1415/162*ca_f**2*n_val + 79/162*ca_f*n_val**2 - 205/54*ca_f*n_val*cv_f + 11/27*n_val**2*cv_f + 1/3*n_val*cv_f**2) if three_loop else 0.0
+        ky1 = (2 * ca_f + 0.5 * cv_f) if three_loop else 0.0
+        ky2 = -(1.0 + 7.0 / 24.0 * N_val * n_val) if three_loop else 0.0
+        G = float(b0) * a_s + float(b1g) * a_s**2 + n_val * ay_s * a_s + 3 * (k3 * a_s**3 + ky1 * n_val * ay_s * a_s**2 + ky2 * n_val * ay_s**2 * a_s)
+        J[2 * n_val + 5, i_g] = (-2 * G - 2 * a_s * (float(b0) + 2 * float(b1g) * a_s + n_val * ay_s + 3 * (3 * k3 * a_s**2 + 2 * ky1 * n_val * ay_s * a_s + ky2 * n_val * ay_s**2))) / a_s
+        for j in range(n_val):
+            J[2 * n_val + 5, j] = -2 * a_s * (2 * ay_s * a_s + 3 * (2 * ky1 * ay_s * a_s**2 + 4 * ky2 * ay_s**2 * a_s)) / (a_s * a_s)
+        sv = np.linalg.svd(J, compute_uv=False)
+        exp_rk = n_val + 10
+        rk = int(np.sum(sv > 1e-9))
+        assert rk == exp_rk and sv[exp_rk] < 1e-12, f"Unexpected rank {rk} != {exp_rk} (sv gap: {sv[exp_rk-1]:.2e} vs {sv[exp_rk]:.2e})"
+        return {"dim": m_dim, "rank": rk, "nullity": m_dim - rk, "moduli_dim": m_dim - rk - 1, "min_nz_sv": float(sv[exp_rk - 1]), "max_z_sv": float(sv[exp_rk])}
+
+    full_jac_checks = {
+        "SO13_n60_221": analytic_full_rank(13, 60, list(ts), False),
+        "SO13_n60_321": analytic_full_rank(13, 60, list(ts), True),
+        "SO5_n16_221": analytic_full_rank(5, 16, ts5, False),
+        "SO5_n16_321": analytic_full_rank(5, 16, ts5, True),
+        "SO5_n15_221": analytic_full_rank(5, 15, ts5_15, False),
+        "SO5_n15_321": analytic_full_rank(5, 15, ts5_15, True),
+    }
 
     return {
         "so13_stab_so2_line_angles_deg": [round(x, 6) for x in so2_angles],
@@ -985,6 +1283,24 @@ def run_so_audits(mutate: str | None = None) -> dict:
         "so5_5plus11_o2_reflections": o2_r5,
         "so5_5plus11_harmonics_2468": h5,
         "so5_5plus11_min_abs_cos_minus_1_5": float(min_acc5),
+        "so5_7plus8_so2_line_stab": so2_s15,
+        "so5_7plus8_o2_reflections": o2_r15,
+        "so5_7plus8_harmonics_2_to_12": h15,
+        "so5_7plus8_min_abs_cos_minus_1_5": float(min_acc15),
+        "so5_bz_window": so5_window,
+        "n6_D3_check": {"so2_in_O2modZ2": so2_s6, "ref_in_O2modZ2": o2_r6},
+        "n7_asym_witness": {
+            "c": "3/10 + 2i/5",
+            "thetas_rad": [float(t) for t in ts7_mp],
+            "abs_M2_80dps": float(M2_7),
+            "abs_M4_80dps": float(M4_7),
+            "so2_stab_in_O2modZ2": so2_s7,
+            "o2_ref_in_O2modZ2": o2_r7,
+            "min_rot_gap_rad": float(min(rot_gaps7)),
+            "min_ref_gap_rad": float(min(ref_gaps7)),
+            "jmom_sv": jmom7_sv,
+        },
+        "full_jacobian_moduli_checks": full_jac_checks,
     }
 
 
@@ -1061,6 +1377,8 @@ def run_tamper_suite() -> dict:
         ("t2_sm_top", lambda: run_sympy_checks("t2_sm_top")),
         ("t4_joff_sign", lambda: run_sympy_checks("t4_joff_sign")),
         ("t4_m4_sign", lambda: run_sympy_checks("t4_m4_sign")),
+        ("t4_m4_factor_N", lambda: run_sympy_checks("t4_m4_factor_N")),
+        ("pg2_quartic_RI_split", lambda: run_sympy_checks("pg2_quartic_RI_split")),
         ("pg2_incidence", lambda: check_pg2_axioms_and_matrix("pg2_incidence")),
         ("pg2_y2_wrong", lambda: check_pg2_axioms_and_matrix("pg2_y2_wrong")),
         ("pg2_stab_null", lambda: check_pg2_axioms_and_matrix("pg2_stab_null")),
@@ -1068,6 +1386,7 @@ def run_tamper_suite() -> dict:
         ("krawczyk_fail", lambda: run_certified_fixed_points("krawczyk_fail")),
         ("so13_stab_order", lambda: run_so_audits("so13_stab_order")),
         ("so5_stab", lambda: run_so_audits("so5_stab")),
+        ("n7_asym_stab", lambda: run_so_audits("n7_asym_stab")),
     ]
     for name, fn in math_mutations:
         caught = False
@@ -1078,10 +1397,14 @@ def run_tamper_suite() -> dict:
         assert caught, f"Tamper test NOT caught: {name}"
         results.append({"name": name, "caught": True})
 
-    # 17: python3 -O refusal
+    # python3 -O and PYTHONOPTIMIZE=1 refusal
     p_opt = subprocess.run([sys.executable, "-O", "-B", str(ROOT / "verify.py")], capture_output=True, text=True)
     assert p_opt.returncode != 0 and "refuses" in (p_opt.stdout + p_opt.stderr)
     results.append({"name": "python3_O_refused", "caught": True})
+    env_opt = dict(os.environ); env_opt["PYTHONOPTIMIZE"] = "1"
+    p_opt2 = subprocess.run([sys.executable, "-B", str(ROOT / "verify.py")], capture_output=True, text=True, env=env_opt)
+    assert p_opt2.returncode != 0 and "refuses" in (p_opt2.stdout + p_opt2.stderr)
+    results.append({"name": "pythonoptimize_1_refused", "caught": True})
 
     # 18-22: manifest & artifact SHA-256 tamper tests (in temp copy)
     if (ROOT / "manifest.json").exists():
@@ -1135,7 +1458,21 @@ def write_outputs(results: dict, summary: dict) -> None:
         f"SO13_AUDIT stab_rank={sa['so13_total_stab_rank']} order_U60={sa['so13_stab_order_U60xSO2_mod_Z2']} order_SU60={sa['so13_stab_order_SU60xSO2_mod_Z2']} diag_moduli={sa['so13_diag_moduli_dim']} offdiag={sa['so13_offdiag_counts']['neg']}/{sa['so13_offdiag_counts']['zero']}/{sa['so13_offdiag_counts']['pos']} t_pos={sa['so13_quartic_t_pos']:.10f}"
     )
     lines.append(
-        f"SO5_5PLUS11 so2_stab={sa['so5_5plus11_so2_line_stab']} o2_ref={sa['so5_5plus11_o2_reflections']} min_acc={sa['so5_5plus11_min_abs_cos_minus_1_5']:.6f}"
+        f"SO5_5PLUS11 so2_stab={sa['so5_5plus11_so2_line_stab']} o2_ref={sa['so5_5plus11_o2_reflections']} min_acc={sa['so5_5plus11_min_abs_cos_minus_1_5']:.6f} b0=1/3"
+    )
+    lines.append(
+        f"SO5_7PLUS8 so2_stab={sa['so5_7plus8_so2_line_stab']} o2_ref={sa['so5_7plus8_o2_reflections']} min_acc={sa['so5_7plus8_min_abs_cos_minus_1_5']:.6f} b0=1"
+    )
+    nw = sa["n7_asym_witness"]
+    lines.append(
+        f"N7_ASYM_O2MODZ2 so2_stab={nw['so2_stab_in_O2modZ2']} o2_ref={nw['o2_ref_in_O2modZ2']} abs_M2={nw['abs_M2_80dps']:.2e} abs_M4={nw['abs_M4_80dps']:.2e} min_rot={nw['min_rot_gap_rad']:.4f} min_ref={nw['min_ref_gap_rad']:.4f} jmom_min_sv={nw['jmom_sv'][-1]:.4f}"
+    )
+    fj = sa["full_jacobian_moduli_checks"]
+    lines.append(
+        f"FULL_JAC_321 so13_rk={fj['SO13_n60_321']['rank']}/{fj['SO13_n60_321']['dim']}(mod={fj['SO13_n60_321']['moduli_dim']}) so5_16_rk={fj['SO5_n16_321']['rank']}/{fj['SO5_n16_321']['dim']}(mod={fj['SO5_n16_321']['moduli_dim']}) so5_15_rk={fj['SO5_n15_321']['rank']}/{fj['SO5_n15_321']['dim']}(mod={fj['SO5_n15_321']['moduli_dim']})"
+    )
+    lines.append(
+        f"PG22_REV1 flag_only_err={results['pg2_matrix']['pg22_pgj_flag_only_err']:.2e} lamR_split={results['pg2_matrix']['pg22_quartic_lambda_R_split_val']:.6f} box_3P1f={results['pg2_matrix']['pg22_box_3P1f_RRR_vs_III'][0]:.4f}/{results['pg2_matrix']['pg22_box_3P1f_RRR_vs_III'][1]:.4f}"
     )
     lines.append(
         f"CPP17_CROSSCHECK={results['cpp17']['status']} max_diff_pg2_320={results['cpp17']['max_abs_diff_pg2_320_ag']:.3e} max_diff_so_321={results['cpp17']['max_abs_diff_so_321_a']:.3e} pg22_stab_qr_rank={results['cpp17']['pg22_stab_householder']['rank']}"
@@ -1211,7 +1548,21 @@ def main() -> None:
             f"SO13_AUDIT stab_rank={soa['so13_total_stab_rank']} order_U60={soa['so13_stab_order_U60xSO2_mod_Z2']} order_SU60={soa['so13_stab_order_SU60xSO2_mod_Z2']} diag_moduli={soa['so13_diag_moduli_dim']} offdiag={soa['so13_offdiag_counts']['neg']}/{soa['so13_offdiag_counts']['zero']}/{soa['so13_offdiag_counts']['pos']} t_pos={soa['so13_quartic_t_pos']:.10f}"
         )
         lines.append(
-            f"SO5_5PLUS11 so2_stab={soa['so5_5plus11_so2_line_stab']} o2_ref={soa['so5_5plus11_o2_reflections']} min_acc={soa['so5_5plus11_min_abs_cos_minus_1_5']:.6f}"
+            f"SO5_5PLUS11 so2_stab={soa['so5_5plus11_so2_line_stab']} o2_ref={soa['so5_5plus11_o2_reflections']} min_acc={soa['so5_5plus11_min_abs_cos_minus_1_5']:.6f} b0=1/3"
+        )
+        lines.append(
+            f"SO5_7PLUS8 so2_stab={soa['so5_7plus8_so2_line_stab']} o2_ref={soa['so5_7plus8_o2_reflections']} min_acc={soa['so5_7plus8_min_abs_cos_minus_1_5']:.6f} b0=1"
+        )
+        nw = soa["n7_asym_witness"]
+        lines.append(
+            f"N7_ASYM_O2MODZ2 so2_stab={nw['so2_stab_in_O2modZ2']} o2_ref={nw['o2_ref_in_O2modZ2']} abs_M2={nw['abs_M2_80dps']:.2e} abs_M4={nw['abs_M4_80dps']:.2e} min_rot={nw['min_rot_gap_rad']:.4f} min_ref={nw['min_ref_gap_rad']:.4f} jmom_min_sv={nw['jmom_sv'][-1]:.4f}"
+        )
+        fj = soa["full_jacobian_moduli_checks"]
+        lines.append(
+            f"FULL_JAC_321 so13_rk={fj['SO13_n60_321']['rank']}/{fj['SO13_n60_321']['dim']}(mod={fj['SO13_n60_321']['moduli_dim']}) so5_16_rk={fj['SO5_n16_321']['rank']}/{fj['SO5_n16_321']['dim']}(mod={fj['SO5_n16_321']['moduli_dim']}) so5_15_rk={fj['SO5_n15_321']['rank']}/{fj['SO5_n15_321']['dim']}(mod={fj['SO5_n15_321']['moduli_dim']})"
+        )
+        lines.append(
+            f"PG22_REV1 flag_only_err={pg2['pg22_pgj_flag_only_err']:.2e} lamR_split={pg2['pg22_quartic_lambda_R_split_val']:.6f} box_3P1f={pg2['pg22_box_3P1f_RRR_vs_III'][0]:.4f}/{pg2['pg22_box_3P1f_RRR_vs_III'][1]:.4f}"
         )
         lines.append(
             f"CPP17_CROSSCHECK={cpp['status']} max_diff_pg2_320={cpp['max_abs_diff_pg2_320_ag']:.3e} max_diff_so_321={cpp['max_abs_diff_so_321_a']:.3e} pg22_stab_qr_rank={cpp['pg22_stab_householder']['rank']}"

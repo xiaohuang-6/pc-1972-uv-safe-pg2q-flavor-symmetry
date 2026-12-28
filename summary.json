@@ -9,10 +9,10 @@
   "pg2_320_certified_count": 5,
   "pg2_321_hybrid_certified_count": 9,
   "problem": "PC-1972",
-  "so_321_certified_count": 3,
+  "so_321_certified_count": 4,
   "sympy_diff_zero": true,
   "tamper_suite": {
-    "passed": 22,
-    "total": 22
+    "passed": 26,
+    "total": 26
   }
 }
