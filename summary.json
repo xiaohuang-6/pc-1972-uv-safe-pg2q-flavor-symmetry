@@ -12,7 +12,7 @@
   "so_321_certified_count": 4,
   "sympy_diff_zero": true,
   "tamper_suite": {
-    "passed": 26,
-    "total": 26
+    "passed": 29,
+    "total": 29
   }
 }

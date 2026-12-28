@@ -149,19 +149,34 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
     assert rho_crit == [sp.Rational(3, 22)], f"Expected [3/22], got {rho_crit}"
 
     # Theorem 2a: LWX hep-ph/0211440 Eq. (35) -> Litim-Sannino arXiv:1406.2337 NNLO 2-loop Yukawa
-    # Also verify exact 3-coupling (y1R, y1I, y2) closure at lambda=0 and quartic splitting of R vs I!
+    # Also verify exact 3-coupling (y1R, y1I, y2) closure at lambda=0 using SIMULTANEOUS swap:
+    # beta_R/y1R - beta_I/y1I = (y1R^2 - y1I^2) * Q (whereas beta_R - beta_I is NOT divisible by y1R^2 - y1I^2!).
     y1Rs, y1Is, y2s_sym, gs_sym = sp.symbols("y1R y1I y2 g", positive=True)
     Y2F_3 = d * (y1Rs**2 + y1Is**2) + (NF - d) * y2s_sym**2
     S2y_3 = d * (y1Rs**4 + y1Is**4) + (NF - d) * y2s_sym**4
-    bY_1R_3 = (
+    cg_g2_3 = -3 * CF**2 + 2 * (-sp.Rational(97, 6) * CG + sp.Rational(5, 3) * S2F) * CF
+    F_1R_3 = (
         Y2F_3 + 2 * (y1Rs**2 - y1Is**2) + 2 * Nc * y1Rs**2 - 6 * CF * gs_sym**2
         + 8 * y1Rs**2 * y1Is**2 - 2 * Y2F_3 * (y1Rs**2 - y1Is**2) - sp.Rational(1, 4) * Y2F_3**2
         - 6 * Nc * y1Rs**2 * (y1Rs**2 - y1Is**2) - 3 * Nc * S2y_3 - 3 * Nc * y1Rs**2 * Y2F_3
-        + 16 * CF * gs_sym**2 * (y1Rs**2 - y1Is**2) + 8 * CF * gs_sym**2 * Y2F_3 + 5 * CF * (2 * Nc * y1Rs**2) * gs_sym**2
+        + 16 * CF * gs_sym**2 * (y1Rs**2 - y1Is**2) + 8 * CF * gs_sym**2 * Y2F_3
+        + 5 * CF * (2 * Nc * y1Rs**2) * gs_sym**2 + cg_g2_3 * gs_sym**4
     )
-    bY_1I_3 = bY_1R_3.subs({y1Rs: y1Is, y1Is: y1Rs})
-    diff_RI_3 = sp.simplify((bY_1R_3 - bY_1I_3).subs(y1Is, y1Rs))
-    assert diff_RI_3 == 0, f"3-coupling (y1R, y1I, y2) does not preserve y1R=y1I at lambda=0: {diff_RI_3}"
+    if mutate == "t2_ri_swap_seq":
+        # Deliberate sequential-subs bug (fails simultaneous swap check!)
+        F_1I_3 = F_1R_3.subs({y1Rs: y1Is, y1Is: y1Rs})
+    else:
+        F_1I_3 = F_1R_3.subs({y1Rs: y1Is, y1Is: y1Rs}, simultaneous=True)
+    assert sp.simplify(F_1I_3.subs({y1Rs: 2, y1Is: 3}) - F_1R_3.subs({y1Rs: 3, y1Is: 2})) == 0, "Non-simultaneous R<->I swap!"
+    assert sp.simplify(sp.rem(sp.expand(F_1R_3 - F_1I_3), y1Rs**2 - y1Is**2, y1Rs)) == 0
+    assert sp.simplify(sp.rem(sp.expand(y1Rs * F_1R_3 - y1Is * F_1I_3), y1Rs**2 - y1Is**2, y1Rs)) != 0
+    Q_RI_expr = sp.simplify((F_1R_3 - F_1I_3) / (y1Rs**2 - y1Is**2))
+    Q_RI_eq_expect = (
+        4 + 2 * Nc - 4 * (2 * d * y1Rs**2 + (NF - d) * y2s_sym**2)
+        - 12 * Nc * y1Rs**2 - 3 * Nc * (2 * d * y1Rs**2 + (NF - d) * y2s_sym**2)
+        + 32 * CF * gs_sym**2 + 10 * Nc * CF * gs_sym**2
+    )
+    assert sp.simplify(Q_RI_expr.subs(y1Is, y1Rs) - Q_RI_eq_expect) == 0
     lam_R_sym, y1_q_sym = sp.symbols("lam_R y1_q", positive=True)
     quartic_split_RI = sp.Rational(1, 2) * (lam_R_sym**2 / 6) * y1_q_sym - 2 * lam_R_sym * y1_q_sym**3
     if mutate == "pg2_quartic_RI_split":
@@ -180,7 +195,7 @@ def run_sympy_checks(mutate: str | None = None) -> dict:
         + 5 * CF * (2 * Nc * y1sq) * gsq
         + gsq**2 * (-3 * CF**2 + 2 * (-sp.Rational(97, 6) * CG + sp.Rational(5, 3) * S2F) * CF)
     )
-    assert sp.simplify(bY_1R_3.subs({y1Rs: sp.sqrt(y1sq), y1Is: sp.sqrt(y1sq), y2s_sym: sp.sqrt(y2sq), gs_sym: sp.sqrt(gsq)}) - (eq_P + bY2_P + bY2_P_g - gsq**2 * (-3 * CF**2 + 2 * (-sp.Rational(97, 6) * CG + sp.Rational(5, 3) * S2F) * CF))) == 0
+    assert sp.simplify(F_1R_3.subs({y1Rs: sp.sqrt(y1sq), y1Is: sp.sqrt(y1sq), y2s_sym: sp.sqrt(y2sq), gs_sym: sp.sqrt(gsq)}) - (eq_P + bY2_P + bY2_P_g)) == 0
     ls_y_lim = sp.limit(
         (2 * ay * (bY2_P + bY2_P_g))
         .subs(d, NF)
@@ -891,11 +906,35 @@ def run_certified_fixed_points(mutate: str | None = None) -> dict:
         J_scaled = df_mp(*sol) * (ag0_mp * ag0_mp)
         evs = sorted(float(e.real) for e in mp.eig(J_scaled)[0])
         assert evs[0] < 0 and evs[1] > 0 and evs[2] > 0, f"Unexpected signs for PG(2,{q}) 3-2-0: {evs}"
+        # Exact RG-time (ln mu) transverse R-I splitting exponent from simultaneous-swap F_R - F_I = (y1R^2 - y1I^2)*Q
+        ag_s, a1_s, a2_s = sol[0], sol[1], sol[2]
+        gsq_s = ag_s / Nc; y1s_s = a1_s / (2 * Nc); y2s_s = a2_s / (2 * Nc)
+        CF_mp = (mp.mpf(Nc) * Nc - 1) / (2 * mp.mpf(Nc))
+        Y2F_s = 2 * d * y1s_s + (NF - d) * y2s_s
+        Q_eq_mp = 4 + 2 * Nc - 4 * Y2F_s - 12 * Nc * y1s_s - 3 * Nc * Y2F_s + 32 * CF_mp * gsq_s + 10 * Nc * CF_mp * gsq_s
+        eig_RI_mp = (a1_s / Nc) * Q_eq_mp
+        assert eig_RI_mp > 0
+        # Cross-check by central finite difference on beta_{a1R} - beta_{a1I} at fixed (ag, a2)
+        cg_g2_mp = -3 * CF_mp**2 + 2 * (-mp.mpf(97) / 6 * Nc + mp.mpf(5) / 3 * NF) * CF_mp
+        def bRI_diff(aR, aI):
+            r2 = aR / (2 * Nc); i2 = aI / (2 * Nc)
+            Y2 = d * (r2 + i2) + (NF - d) * y2s_s
+            S2y = d * (r2 * r2 + i2 * i2) + (NF - d) * y2s_s * y2s_s
+            fr = (Y2 + 2*(r2-i2) + 2*Nc*r2 - 6*CF_mp*gsq_s + 8*r2*i2 - 2*Y2*(r2-i2) - Y2*Y2/4
+                  - 6*Nc*r2*(r2-i2) - 3*Nc*S2y - 3*Nc*r2*Y2 + 16*CF_mp*gsq_s*(r2-i2) + 8*CF_mp*gsq_s*Y2 + 10*Nc*CF_mp*r2*gsq_s + cg_g2_mp*gsq_s*gsq_s)
+            fi = (Y2 + 2*(i2-r2) + 2*Nc*i2 - 6*CF_mp*gsq_s + 8*r2*i2 - 2*Y2*(i2-r2) - Y2*Y2/4
+                  - 6*Nc*i2*(i2-r2) - 3*Nc*S2y - 3*Nc*i2*Y2 + 16*CF_mp*gsq_s*(i2-r2) + 8*CF_mp*gsq_s*Y2 + 10*Nc*CF_mp*i2*gsq_s + cg_g2_mp*gsq_s*gsq_s)
+            return 2 * aR * fr - 2 * aI * fi
+        h_ri = mp.mpf("1e-25")
+        eig_RI_fd = (bRI_diff(a1_s + h_ri, a1_s - h_ri) - bRI_diff(a1_s - h_ri, a1_s + h_ri)) / (4 * h_ri)
+        assert abs(eig_RI_mp - eig_RI_fd) < mp.mpf("1e-45")
         pg2_320.append({
             "q": q, "NF": NF, "Nc": Nc, "eps": float(Fraction(NF, Nc) - Fraction(11, 2)),
             "ag_210": float(ag0_f), "ag_320": float(sol[0]), "a1_320": float(sol[1]), "a2_320": float(sol[2]),
             "a1_over_a2": float(sol[1] / sol[2]), "residual_80dps": float(res),
             "krawczyk": cert, "critical_exponents": evs,
+            "ri_splitting_exponent_ln_mu": float(eig_RI_mp),
+            "ri_splitting_Q_eq": float(Q_eq_mp),
         })
 
     # 3. Hybrid PG(2, q) 3-2-1 (explicitly marked as LS-leading single-trace ah* proxy!)
@@ -1171,18 +1210,96 @@ def run_so_audits(mutate: str | None = None) -> dict:
     jmom7_sv = [float(x) for x in np.linalg.svd(Jmom7, compute_uv=False)]
     assert jmom7_sv[-1] > 1.0
 
-    # Analytic full (2n+6) x (2n+6) Jacobian rank verification of local (n-5)-dim moduli manifold
-    # for both 2-2-1 and 3-2-1 at SO(13) n=60 (#3259), SO(5) n=16 (5+11), and SO(5) n=15 (7+8)!
-    def analytic_full_rank(N_val: int, n_val: int, ts_in: list[float], three_loop: bool) -> dict:
-        mp.mp.dps = 60
-        CV = mp.mpf(N_val - 1) / 2
-        CA = mp.mpf(N_val - 2)
-        Nn_m = mp.mpf(N_val * n_val)
+    # Corrected full (2n+6) x (2n+6) analytic Jacobian verification (incl. scalar-leg delta Y_2^{ab}(S)
+    # in quartic rows AND (2t-2)*alpha_y angular c2/s2 derivatives), cross-checked directly against 50-dps
+    # mpmath central finite differences of the FULL nonlinear system + explicit (n+10) independent equations
+    # + nonsingularity of all corrected transverse blocks!
+    def make_so_full_eval(N_val: int, n_val: int, a_mp, ay_mp, three_loop: bool):
+        CV = mp.mpf(N_val - 1) / 2; CA = mp.mpf(N_val - 2)
         b0 = (11 * CA - 2 * n_val) / 3
         b1g = mp.mpf(34) / 3 * CA**2 - (2 * CV + mp.mpf(10) / 3 * CA) * n_val
-        ry0 = 6 * CV / (3 + Nn_m / 2)
-        a0 = -b0 / (b1g + n_val * ry0)
-        ay0 = ry0 * a0
+        kaa = -3 * CV**2 + (-mp.mpf(97) / 3 * CA + mp.mpf(10) / 3 * n_val) * CV
+        def eval_mp(u):
+            rs = u[:n_val]; ths = u[n_val : 2 * n_val]
+            tt, c2v, s2v, d4v, d4tv, gg = u[2 * n_val :]
+            a = gg * a_mp
+            y2 = [r * r * ay_mp for r in rs]
+            y4 = [v * v for v in y2]
+            cs = [mp.cos(th) for th in ths]; sn = [mp.sin(th) for th in ths]
+            S00 = sum(y2[j] * cs[j] * cs[j] for j in range(n_val))
+            S01 = sum(y2[j] * cs[j] * sn[j] for j in range(n_val))
+            S11 = sum(y2[j] * sn[j] * sn[j] for j in range(n_val))
+            H00 = sum(y4[j] * cs[j] * cs[j] for j in range(n_val))
+            H01 = sum(y4[j] * cs[j] * sn[j] for j in range(n_val))
+            H11 = sum(y4[j] * sn[j] * sn[j] for j in range(n_val))
+            lv = [
+                (6 * tt + 2 * c2v + d4v) * ay_mp,
+                (s2v + d4tv) * ay_mp,
+                (2 * tt - d4v) * ay_mp,
+                (s2v - d4tv) * ay_mp,
+                (6 * tt - 2 * c2v + d4v) * ay_mp,
+            ]
+            mult3 = (1, 3, 3, 1)
+            Lam00 = sum(mult3[s] * lv[s] * lv[s] for s in range(4)) / 6
+            Lam01 = sum(mult3[s] * lv[s] * lv[s + 1] for s in range(4)) / 6
+            Lam11 = sum(mult3[s] * lv[s + 1] * lv[s + 1] for s in range(4)) / 6
+            b_rad, b_tan = [], []
+            for i in range(n_val):
+                vx, vy = cs[i], sn[i]; ex, ey = -vy, vx
+                loc = 3 * y2[i] - 6 * CV * a - mp.mpf(9) / 4 * y4[i] + 24 * CV * a * y2[i] + kaa * a * a
+                S2vx = S00 * vx + S01 * vy; S2vy = S01 * vx + S11 * vy
+                H2vx = H00 * vx + H01 * vy; H2vy = H01 * vx + H11 * vy
+                viS2vi = vx * S2vx + vy * S2vy
+                lv3x = lv[0]*vx**3 + 3*lv[1]*vx**2*vy + 3*lv[2]*vx*vy**2 + lv[3]*vy**3
+                lv3y = lv[1]*vx**3 + 3*lv[2]*vx**2*vy + 3*lv[3]*vx*vy**2 + lv[4]*vy**3
+                Lm2x = Lam00 * vx + Lam01 * vy; Lm2y = Lam01 * vx + Lam11 * vy
+                cs2 = N_val * (1 - 2 * y2[i] + 5 * CV * a)
+                Bx = (loc - mp.mpf(3)/2*N_val*viS2vi*y2[i])*vx + cs2*S2vx - mp.mpf(5)/2*N_val*H2vx - 2*y2[i]*lv3x + mp.mpf(1)/2*Lm2x
+                By = (loc - mp.mpf(3)/2*N_val*viS2vi*y2[i])*vy + cs2*S2vy - mp.mpf(5)/2*N_val*H2vy - 2*y2[i]*lv3y + mp.mpf(1)/2*Lm2y
+                b_rad.append((Bx * vx + By * vy) / ay_mp)
+                b_tan.append((Bx * ex + By * ey) / ay_mp)
+            S_mat = ((S00, S01), (S01, S11))
+            def Lf(p, q_, r_, s_): return lv[p + q_ + r_ + s_]
+            b_raw = []
+            for tup in ((0,0,0,0), (0,0,0,1), (0,0,1,1), (0,1,1,1), (1,1,1,1)):
+                lam2_t = sum(
+                    Lf(p,q_,e_,f_)*Lf(e_,f_,r_,s_)
+                    for p,q_,r_,s_ in itertools.permutations(tup)
+                    for e_ in (0,1) for f_ in (0,1)
+                ) / 8
+                H_t = 24 * N_val * sum(y4[j] * (cs[j] if tup[0]==0 else sn[j]) * (cs[j] if tup[1]==0 else sn[j]) * (cs[j] if tup[2]==0 else sn[j]) * (cs[j] if tup[3]==0 else sn[j]) for j in range(n_val))
+                Y_t = 0
+                for pos in range(4):
+                    for f_ in (0, 1):
+                        tm = list(tup); tm[pos] = f_
+                        Y_t += N_val * S_mat[tup[pos]][f_] * Lf(*tm)
+                b_raw.append((lam2_t - H_t + Y_t) / (ay_mp * ay_mp))
+            b_t = (b_raw[0] + 2*b_raw[2] + b_raw[4]) / 16
+            b_c2 = (b_raw[0] - b_raw[4]) / 8
+            b_s2 = (b_raw[1] + b_raw[3]) / 4
+            b_d4 = (b_raw[0] - 6*b_raw[2] + b_raw[4]) / 16
+            b_d4t = (b_raw[1] - b_raw[3]) / 4
+            trY2 = N_val * sum(y2); trY4 = N_val * sum(y4)
+            trS2sq = N_val * N_val * (S00*S00 + 2*S01*S01 + S11*S11)
+            if three_loop:
+                c1_3 = (
+                    (mp.mpf(2857)/162*CA**3 - mp.mpf(1415)/162*CA**2*n_val + mp.mpf(79)/162*CA*n_val**2
+                     - mp.mpf(205)/54*CA*n_val*CV + mp.mpf(11)/27*n_val**2*CV + mp.mpf(1)/3*n_val*CV**2)*a**3
+                    + (2*CA + mp.mpf(1)/2*CV)*(trY2/N_val)*a**2
+                    - (trY4/N_val)*a - mp.mpf(7)/12*(trS2sq/N_val)*a
+                )
+            else:
+                c1_3 = mp.mpf(0)
+            bg = -2*a*(b0*a + b1g*a**2 + (trY2/N_val)*a + 3*c1_3) / (a_mp * a_mp)
+            return b_rad + b_tan + [b_t, b_c2, b_s2, b_d4, b_d4t, bg]
+        return eval_mp
+
+    def analytic_full_rank(N_val: int, n_val: int, ts_in: list[float], ts_mp_in: list | None, three_loop: bool) -> dict:
+        mp.mp.dps = 50
+        CV = mp.mpf(N_val - 1) / 2; CA = mp.mpf(N_val - 2); Nn_m = mp.mpf(N_val * n_val)
+        b0 = (11 * CA - 2 * n_val) / 3
+        b1g = mp.mpf(34) / 3 * CA**2 - (2 * CV + mp.mpf(10) / 3 * CA) * n_val
+        ry0 = 6 * CV / (3 + Nn_m / 2); a0 = -b0 / (b1g + n_val * ry0); ay0 = ry0 * a0
         t0 = (-2 * Nn_m + mp.sqrt(4 * Nn_m**2 + 120 * Nn_m)) / 40
         def f3(a, ay, al):
             c1_3 = (
@@ -1196,20 +1313,22 @@ def run_so_audits(mutate: str | None = None) -> dict:
             by2 = (-mp.mpf(9)/4 - 3*Nn_m)*ay**2 - 12*al*ay + 4*al**2 + (24 + mp.mpf(5)/2*Nn_m)*CV*a*ay + (-3*CV**2 + (-mp.mpf(97)/3*CA + mp.mpf(10)/3*n_val)*CV)*a**2
             bl = 20*al**2 + 2*Nn_m*ay*al - mp.mpf(3)/2*Nn_m*ay**2
             return (bg, 2*ay*(by1 + by2), bl)
-        a_s, ay_s, al_s = [float(v) for v in mp.findroot(f3, (a0, ay0, t0 * ay0))]
-        t_s = al_s / ay_s
-        cv_f, ca_f = float(CV), float(CA)
+        a_mp, ay_mp, al_mp = mp.findroot(f3, (a0, ay0, t0 * ay0))
+        t_mp = al_mp / ay_mp
+        a_s, ay_s, t_s = float(a_mp), float(ay_mp), float(t_mp)
+        cv_f, ca_f, Nn_f = float(CV), float(CA), float(Nn_m)
         ts_arr = np.array(ts_in, dtype=float)
         c2t, s2t = np.cos(2 * ts_arr), np.sin(2 * ts_arr)
         c4t, s4t = np.cos(4 * ts_arr), np.sin(4 * ts_arr)
         m_dim = 2 * n_val + 6
         J = np.zeros((m_dim, m_dim))
         i_t, i_c2, i_s2, i_d4, i_d4t, i_g = range(2 * n_val, 2 * n_val + 6)
-        coef_loc = 6 - 9 * ay_s + 48 * cv_f * a_s - 3.5 * N_val * n_val * ay_s - 24 * t_s * ay_s
+        coef_loc = 6 - 9 * ay_s + 48 * cv_f * a_s - 3.5 * Nn_f * ay_s - 24 * t_s * ay_s
         c_S2 = N_val * (1 - 2 * ay_s + 5 * cv_f * a_s)
         c_vS2v = -1.5 * N_val * ay_s
         c_H2 = -2.5 * N_val * ay_s
         kaa = -3 * cv_f**2 + (-97 / 3 * ca_f + 10 / 3 * n_val) * cv_f
+        s2_ang_coef = (2 * t_s + 2) if mutate == "t4_jac_s2_sign" else (2 * t_s - 2)
         for i in range(n_val):
             J[i, i] += coef_loc
             for j in range(n_val):
@@ -1218,47 +1337,144 @@ def run_so_audits(mutate: str | None = None) -> dict:
                 J[n_val + i, j] += c_S2 * (-s2t[i] * c2t[j] + c2t[i] * s2t[j]) + c_H2 * (-2 * s2t[i] * c2t[j] + 2 * c2t[i] * s2t[j])
                 J[n_val + i, n_val + j] += (c_S2 + c_H2) * (s2t[i] * s2t[j] + c2t[i] * c2t[j])
             J[i, i_t] = (-12 + 8 * t_s) * ay_s
-            J[i, i_c2] = (-4 + 2 * t_s) * ay_s * c2t[i]
-            J[i, i_s2] = (-4 + 2 * t_s) * ay_s * s2t[i]
+            J[i, i_c2] = (2 * t_s - 4) * ay_s * c2t[i]
+            J[i, i_s2] = (2 * t_s - 4) * ay_s * s2t[i]
             J[i, i_d4] = -2 * ay_s * c4t[i]
             J[i, i_d4t] = -2 * ay_s * s4t[i]
-            J[n_val + i, i_c2] = (2 + 2 * t_s) * ay_s * (-s2t[i])
-            J[n_val + i, i_s2] = (2 + 2 * t_s) * ay_s * c2t[i]
+            J[n_val + i, i_c2] = s2_ang_coef * ay_s * (-s2t[i])
+            J[n_val + i, i_s2] = s2_ang_coef * ay_s * c2t[i]
             J[n_val + i, i_d4] = 2 * ay_s * s4t[i]
             J[n_val + i, i_d4t] = -2 * ay_s * c4t[i]
-            J[i, i_g] = (-6 * cv_f + 24 * cv_f * ay_s + 2 * kaa * a_s + 2.5 * N_val * n_val * cv_f * ay_s) * a_s / ay_s
-        J[2 * n_val, i_t] = 40 * t_s + 2 * N_val * n_val
-        J[2 * n_val + 1, i_c2] = N_val * n_val + 18 * t_s
-        J[2 * n_val + 2, i_s2] = N_val * n_val + 18 * t_s
-        J[2 * n_val + 3, i_d4] = N_val * n_val + 12 * t_s
-        J[2 * n_val + 4, i_d4t] = N_val * n_val + 12 * t_s
+            J[i, i_g] = (-6 * cv_f + 24 * cv_f * ay_s + 2 * kaa * a_s + 2.5 * Nn_f * cv_f * ay_s) * a_s / ay_s
+        J[2 * n_val, i_t] = 40 * t_s + 2 * Nn_f
+        J[2 * n_val + 1, i_c2] = Nn_f + 18 * t_s
+        J[2 * n_val + 2, i_s2] = Nn_f + 18 * t_s
+        J[2 * n_val + 3, i_d4] = Nn_f + 12 * t_s
+        J[2 * n_val + 4, i_d4t] = Nn_f + 12 * t_s
+        leg_t = 0.0 if mutate == "t4_jac_leg_omitted" else t_s
         for j in range(n_val):
-            J[2 * n_val, j] = -6 * N_val
-            J[2 * n_val + 1, j] = -12 * N_val * c2t[j]; J[2 * n_val + 1, n_val + j] = 6 * N_val * s2t[j]
-            J[2 * n_val + 2, j] = -12 * N_val * s2t[j]; J[2 * n_val + 2, n_val + j] = -6 * N_val * c2t[j]
+            J[2 * n_val, j] = -6 * N_val + 4 * N_val * leg_t
+            J[2 * n_val + 1, j] = (-12 * N_val + 6 * N_val * leg_t) * c2t[j]
+            J[2 * n_val + 1, n_val + j] = (6 * N_val - 6 * N_val * leg_t) * s2t[j]
+            J[2 * n_val + 2, j] = (-12 * N_val + 6 * N_val * leg_t) * s2t[j]
+            J[2 * n_val + 2, n_val + j] = (-6 * N_val + 6 * N_val * leg_t) * c2t[j]
             J[2 * n_val + 3, j] = -6 * N_val * c4t[j];  J[2 * n_val + 3, n_val + j] = 6 * N_val * s4t[j]
             J[2 * n_val + 4, j] = -6 * N_val * s4t[j];  J[2 * n_val + 4, n_val + j] = -6 * N_val * c4t[j]
         k3 = (2857/162*ca_f**3 - 1415/162*ca_f**2*n_val + 79/162*ca_f*n_val**2 - 205/54*ca_f*n_val*cv_f + 11/27*n_val**2*cv_f + 1/3*n_val*cv_f**2) if three_loop else 0.0
         ky1 = (2 * ca_f + 0.5 * cv_f) if three_loop else 0.0
-        ky2 = -(1.0 + 7.0 / 24.0 * N_val * n_val) if three_loop else 0.0
+        ky2 = -(1.0 + 7.0 / 24.0 * Nn_f) if three_loop else 0.0
         G = float(b0) * a_s + float(b1g) * a_s**2 + n_val * ay_s * a_s + 3 * (k3 * a_s**3 + ky1 * n_val * ay_s * a_s**2 + ky2 * n_val * ay_s**2 * a_s)
         J[2 * n_val + 5, i_g] = (-2 * G - 2 * a_s * (float(b0) + 2 * float(b1g) * a_s + n_val * ay_s + 3 * (3 * k3 * a_s**2 + 2 * ky1 * n_val * ay_s * a_s + ky2 * n_val * ay_s**2))) / a_s
         for j in range(n_val):
             J[2 * n_val + 5, j] = -2 * a_s * (2 * ay_s * a_s + 3 * (2 * ky1 * ay_s * a_s**2 + 4 * ky2 * ay_s**2 * a_s)) / (a_s * a_s)
+
+        # Cross-check analytic Jacobian directly against 50-dps mpmath central finite differences!
+        max_fd_err = 0.0
+        if ts_mp_in is not None:
+            eval_mp = make_so_full_eval(N_val, n_val, a_mp, ay_mp, three_loop)
+            u0 = [mp.mpf(1)] * n_val + ts_mp_in + [t_mp, mp.mpf(0), mp.mpf(0), mp.mpf(0), mp.mpf(0), mp.mpf(1)]
+            f0 = eval_mp(u0)
+            assert max(float(abs(v)) for v in f0) < 1e-40
+            cols_chk = list(range(m_dim)) if n_val <= 16 else [0, 1, 17, n_val, n_val + 1, n_val + 17, 2 * n_val, 2 * n_val + 1, 2 * n_val + 2, 2 * n_val + 3, 2 * n_val + 4, 2 * n_val + 5]
+            h_fd = mp.mpf("1e-20")
+            for j in cols_chk:
+                up = list(u0); up[j] += h_fd
+                um = list(u0); um[j] -= h_fd
+                fp = eval_mp(up); fm = eval_mp(um)
+                for i in range(m_dim):
+                    fd = float((fp[i] - fm[i]) / (2 * h_fd))
+                    err = abs(J[i, j] - fd)
+                    if err > max_fd_err:
+                        max_fd_err = err
+            assert max_fd_err < 1e-12, f"Analytic vs 50-dps FD Jacobian mismatch: {max_fd_err}"
+
         sv = np.linalg.svd(J, compute_uv=False)
         exp_rk = n_val + 10
         rk = int(np.sum(sv > 1e-9))
         assert rk == exp_rk and sv[exp_rk] < 1e-12, f"Unexpected rank {rk} != {exp_rk} (sv gap: {sv[exp_rk-1]:.2e} vs {sv[exp_rk]:.2e})"
-        return {"dim": m_dim, "rank": rk, "nullity": m_dim - rk, "moduli_dim": m_dim - rk - 1, "min_nz_sv": float(sv[exp_rk - 1]), "max_z_sv": float(sv[exp_rk])}
 
+        # Explicit (n+10) independent equations submatrix (n rad + 4 pivoted transv + 5 quartic + 1 gauge)
+        T_mat = np.column_stack([-s2t, c2t, -s4t, c4t])
+        best_idx, best_tsv = None, 0.0
+        for idxs in itertools.islice(itertools.combinations(range(n_val), 4), 200):
+            smin = float(np.linalg.svd(T_mat[list(idxs), :], compute_uv=False)[-1])
+            if smin > best_tsv:
+                best_tsv = smin; best_idx = list(idxs)
+        ind_rows = list(range(n_val)) + [n_val + k for k in best_idx] + list(range(2 * n_val, 2 * n_val + 6))
+        sv_ind = np.linalg.svd(J[ind_rows, :], compute_uv=False)
+        assert float(sv_ind[-1]) > 1e-9
+
+        # Corrected transverse block nonsingularity checks
+        M_sp2 = np.array([
+            [coef_loc + (c_S2 + c_vS2v) * (n_val / 2) + c_H2 * n_val, 0.5 * (c_S2 + c_vS2v + c_H2), (2 * t_s - 4) * ay_s],
+            [c_S2 * (n_val / 2) + c_H2 * n_val, 0.5 * (c_S2 + c_H2), (2 * t_s - 2) * ay_s],
+            [(-12 * N_val + 6 * N_val * t_s) * (n_val / 2), (-6 * N_val + 6 * N_val * t_s) * 0.5, Nn_f + 18 * t_s],
+        ])
+        M_sp0 = np.array([
+            [coef_loc + n_val * (c_S2 + c_vS2v + 2 * c_H2), (-12 + 8 * t_s) * ay_s, J[0, i_g]],
+            [n_val * (-6 * N_val + 4 * N_val * t_s), 40 * t_s + 2 * Nn_f, 0.0],
+            [n_val * J[2 * n_val + 5, 0], 0.0, J[2 * n_val + 5, i_g]],
+        ])
+        sp2_det = float(np.linalg.det(M_sp2)); sp0_det = float(np.linalg.det(M_sp0))
+        sp2_sv = float(np.linalg.svd(M_sp2, compute_uv=False)[-1])
+        sp0_sv = float(np.linalg.svd(M_sp0, compute_uv=False)[-1])
+        assert abs(coef_loc) > 1.0 and abs(Nn_f + 12 * t_s) > 1.0 and sp2_sv > 1e-3 and sp0_sv > 1e-2
+        return {
+            "dim": m_dim, "rank": rk, "nullity": m_dim - rk, "moduli_dim": m_dim - rk - 1,
+            "min_nz_sv": float(sv[exp_rk - 1]), "max_z_sv": float(sv[exp_rk]),
+            "max_fd_err": max_fd_err, "ind_4_transv": best_idx, "ind_T4_min_sv": best_tsv,
+            "ind_rows_min_sv": float(sv_ind[-1]),
+            "c_loc": coef_loc, "sp4_diag": Nn_f + 12 * t_s,
+            "sp2_det": sp2_det, "sp2_min_sv": sp2_sv, "sp0_det": sp0_det, "sp0_min_sv": sp0_sv,
+        }
+
+    mp.mp.dps = 50
+    ts13_mp = sorted([mp.atan2(mp.mpf(vy), mp.mpf(vx)) % mp.pi for k in range(15) for x, y in [(100, k)] for vx, vy in ((x, y), (x - y, x + y), (-y, x), (-x - y, x - y))])
+    ts5_16_mp = sorted([(k * mp.pi / 5) % mp.pi for k in range(5)] + [(mp.mpf("0.07") + k * mp.pi / 11) % mp.pi for k in range(11)])
+    ts5_15_mp = sorted([(k * mp.pi / 7) % mp.pi for k in range(7)] + [(mp.mpf("0.07") + k * mp.pi / 8) % mp.pi for k in range(8)])
     full_jac_checks = {
-        "SO13_n60_221": analytic_full_rank(13, 60, list(ts), False),
-        "SO13_n60_321": analytic_full_rank(13, 60, list(ts), True),
-        "SO5_n16_221": analytic_full_rank(5, 16, ts5, False),
-        "SO5_n16_321": analytic_full_rank(5, 16, ts5, True),
-        "SO5_n15_221": analytic_full_rank(5, 15, ts5_15, False),
-        "SO5_n15_321": analytic_full_rank(5, 15, ts5_15, True),
+        "SO13_n60_221": analytic_full_rank(13, 60, list(ts), ts13_mp, False),
+        "SO13_n60_321": analytic_full_rank(13, 60, list(ts), ts13_mp, True),
+        "SO5_n16_221": analytic_full_rank(5, 16, ts5, ts5_16_mp, False),
+        "SO5_n16_321": analytic_full_rank(5, 16, ts5, ts5_16_mp, True),
+        "SO5_n15_221": analytic_full_rank(5, 15, ts5_15, ts5_15_mp, False),
+        "SO5_n15_321": analytic_full_rank(5, 15, ts5_15, ts5_15_mp, True),
     }
+    # Transverse block nonsingularity for SO(101) n=544 [3-2-1]
+    _, _, _, a0_101, ay0_101, build_101 = make_so_funcs(101, 544)
+    mp.mp.dps = 50
+    f101, _, a101_0, ay101_0 = build_101(mp)
+    Nn101 = mp.mpf(101 * 544)
+    t101_0 = (-2 * Nn101 + mp.sqrt(4 * Nn101**2 + 120 * Nn101)) / 40
+    s101 = mp.findroot(f101, (a101_0, ay101_0, t101_0 * ay101_0))
+    a101_f, ay101_f, t101_f = float(s101[0]), float(s101[1]), float(s101[2] / s101[1])
+    CV1, CA1, N1, n1, Nn1 = 50.0, 99.0, 101.0, 544.0, 101.0 * 544.0
+    cl1 = 6 - 9*ay101_f + 48*CV1*a101_f - 3.5*Nn1*ay101_f - 24*t101_f*ay101_f
+    cS1 = N1*(1 - 2*ay101_f + 5*CV1*a101_f); cv1 = -1.5*N1*ay101_f; cH1 = -2.5*N1*ay101_f
+    M2_101 = np.array([
+        [cl1 + (cS1+cv1)*(n1/2) + cH1*n1, 0.5*(cS1+cv1+cH1), (2*t101_f-4)*ay101_f],
+        [cS1*(n1/2) + cH1*n1, 0.5*(cS1+cH1), (2*t101_f-2)*ay101_f],
+        [(-12*N1+6*N1*t101_f)*(n1/2), (-6*N1+6*N1*t101_f)*0.5, Nn1+18*t101_f],
+    ])
+    b0_1 = (11*CA1-2*n1)/3; b1g_1 = 34/3*CA1**2-(2*CV1+10/3*CA1)*n1
+    kaa_1 = -3*CV1**2+(-97/3*CA1+10/3*n1)*CV1
+    k3_1 = 2857/162*CA1**3-1415/162*CA1**2*n1+79/162*CA1*n1**2-205/54*CA1*n1*CV1+11/27*n1**2*CV1+1/3*n1*CV1**2
+    ky1_1 = 2*CA1+0.5*CV1; ky2_1 = -(1+7/24*Nn1)
+    G_1 = b0_1*a101_f+b1g_1*a101_f**2+n1*ay101_f*a101_f+3*(k3_1*a101_f**3+ky1_1*n1*ay101_f*a101_f**2+ky2_1*n1*ay101_f**2*a101_f)
+    Jbg_1 = (-2*G_1-2*a101_f*(b0_1+2*b1g_1*a101_f+n1*ay101_f+3*(3*k3_1*a101_f**2+2*ky1_1*n1*ay101_f*a101_f+ky2_1*n1*ay101_f**2)))/a101_f
+    Jbj_1 = -2*a101_f*(2*ay101_f*a101_f+3*(2*ky1_1*ay101_f*a101_f**2+4*ky2_1*ay101_f**2*a101_f))/(a101_f*a101_f)
+    Jig_1 = (-6*CV1+24*CV1*ay101_f+2*kaa_1*a101_f+2.5*Nn1*CV1*ay101_f)*a101_f/ay101_f
+    M0_101 = np.array([
+        [cl1+n1*(cS1+cv1+2*cH1), (-12+8*t101_f)*ay101_f, Jig_1],
+        [n1*(-6*N1+4*N1*t101_f), 40*t101_f+2*Nn1, 0.0],
+        [n1*Jbj_1, 0.0, Jbg_1],
+    ])
+    full_jac_checks["SO101_n544_321_blocks"] = {
+        "c_loc": cl1, "sp4_diag": Nn1 + 12 * t101_f,
+        "sp2_det": float(np.linalg.det(M2_101)), "sp2_min_sv": float(np.linalg.svd(M2_101, compute_uv=False)[-1]),
+        "sp0_det": float(np.linalg.det(M0_101)), "sp0_min_sv": float(np.linalg.svd(M0_101, compute_uv=False)[-1]),
+    }
+    assert full_jac_checks["SO101_n544_321_blocks"]["sp2_min_sv"] > 1e-3 and full_jac_checks["SO101_n544_321_blocks"]["sp0_min_sv"] > 1e-2
 
     return {
         "so13_stab_so2_line_angles_deg": [round(x, 6) for x in so2_angles],
@@ -1372,12 +1588,15 @@ def run_tamper_suite() -> dict:
         ("t1_b1g", lambda: run_sympy_checks("t1_b1g")),
         ("t3_threshold", lambda: run_sympy_checks("t3_threshold")),
         ("t2_lwx_ls", lambda: run_sympy_checks("t2_lwx_ls")),
+        ("t2_ri_swap_seq", lambda: run_sympy_checks("t2_ri_swap_seq")),
         ("t2_pgj_ls", lambda: run_sympy_checks("t2_pgj_ls")),
         ("t2_tvz_qcd", lambda: run_sympy_checks("t2_tvz_qcd")),
         ("t2_sm_top", lambda: run_sympy_checks("t2_sm_top")),
         ("t4_joff_sign", lambda: run_sympy_checks("t4_joff_sign")),
         ("t4_m4_sign", lambda: run_sympy_checks("t4_m4_sign")),
         ("t4_m4_factor_N", lambda: run_sympy_checks("t4_m4_factor_N")),
+        ("t4_jac_leg_omitted", lambda: run_so_audits("t4_jac_leg_omitted")),
+        ("t4_jac_s2_sign", lambda: run_so_audits("t4_jac_s2_sign")),
         ("pg2_quartic_RI_split", lambda: run_sympy_checks("pg2_quartic_RI_split")),
         ("pg2_incidence", lambda: check_pg2_axioms_and_matrix("pg2_incidence")),
         ("pg2_y2_wrong", lambda: check_pg2_axioms_and_matrix("pg2_y2_wrong")),
@@ -1469,10 +1688,11 @@ def write_outputs(results: dict, summary: dict) -> None:
     )
     fj = sa["full_jacobian_moduli_checks"]
     lines.append(
-        f"FULL_JAC_321 so13_rk={fj['SO13_n60_321']['rank']}/{fj['SO13_n60_321']['dim']}(mod={fj['SO13_n60_321']['moduli_dim']}) so5_16_rk={fj['SO5_n16_321']['rank']}/{fj['SO5_n16_321']['dim']}(mod={fj['SO5_n16_321']['moduli_dim']}) so5_15_rk={fj['SO5_n15_321']['rank']}/{fj['SO5_n15_321']['dim']}(mod={fj['SO5_n15_321']['moduli_dim']})"
+        f"FULL_JAC_321 so13_rk={fj['SO13_n60_321']['rank']}/{fj['SO13_n60_321']['dim']}(mod={fj['SO13_n60_321']['moduli_dim']}) so5_16_rk={fj['SO5_n16_321']['rank']}/{fj['SO5_n16_321']['dim']}(mod={fj['SO5_n16_321']['moduli_dim']}) so5_15_rk={fj['SO5_n15_321']['rank']}/{fj['SO5_n15_321']['dim']}(mod={fj['SO5_n15_321']['moduli_dim']}) max_fd_err={max(fj[k]['max_fd_err'] for k in ('SO13_n60_321','SO5_n16_321','SO5_n15_321')):.2e}"
     )
+    q19_ri = next(r["ri_splitting_exponent_ln_mu"] for r in results["fixed_points"]["pg2_320"] if r["q"] == 19)
     lines.append(
-        f"PG22_REV1 flag_only_err={results['pg2_matrix']['pg22_pgj_flag_only_err']:.2e} lamR_split={results['pg2_matrix']['pg22_quartic_lambda_R_split_val']:.6f} box_3P1f={results['pg2_matrix']['pg22_box_3P1f_RRR_vs_III'][0]:.4f}/{results['pg2_matrix']['pg22_box_3P1f_RRR_vs_III'][1]:.4f}"
+        f"PG22_REV2 flag_only_err={results['pg2_matrix']['pg22_pgj_flag_only_err']:.2e} lamR_split={results['pg2_matrix']['pg22_quartic_lambda_R_split_val']:.6f} box_3P1f={results['pg2_matrix']['pg22_box_3P1f_RRR_vs_III'][0]:.4f}/{results['pg2_matrix']['pg22_box_3P1f_RRR_vs_III'][1]:.4f} q19_ri_exp={q19_ri:.10f}"
     )
     lines.append(
         f"CPP17_CROSSCHECK={results['cpp17']['status']} max_diff_pg2_320={results['cpp17']['max_abs_diff_pg2_320_ag']:.3e} max_diff_so_321={results['cpp17']['max_abs_diff_so_321_a']:.3e} pg22_stab_qr_rank={results['cpp17']['pg22_stab_householder']['rank']}"
@@ -1559,10 +1779,11 @@ def main() -> None:
         )
         fj = soa["full_jacobian_moduli_checks"]
         lines.append(
-            f"FULL_JAC_321 so13_rk={fj['SO13_n60_321']['rank']}/{fj['SO13_n60_321']['dim']}(mod={fj['SO13_n60_321']['moduli_dim']}) so5_16_rk={fj['SO5_n16_321']['rank']}/{fj['SO5_n16_321']['dim']}(mod={fj['SO5_n16_321']['moduli_dim']}) so5_15_rk={fj['SO5_n15_321']['rank']}/{fj['SO5_n15_321']['dim']}(mod={fj['SO5_n15_321']['moduli_dim']})"
+            f"FULL_JAC_321 so13_rk={fj['SO13_n60_321']['rank']}/{fj['SO13_n60_321']['dim']}(mod={fj['SO13_n60_321']['moduli_dim']}) so5_16_rk={fj['SO5_n16_321']['rank']}/{fj['SO5_n16_321']['dim']}(mod={fj['SO5_n16_321']['moduli_dim']}) so5_15_rk={fj['SO5_n15_321']['rank']}/{fj['SO5_n15_321']['dim']}(mod={fj['SO5_n15_321']['moduli_dim']}) max_fd_err={max(fj[k]['max_fd_err'] for k in ('SO13_n60_321','SO5_n16_321','SO5_n15_321')):.2e}"
         )
+        q19_ri = next(r["ri_splitting_exponent_ln_mu"] for r in fps["pg2_320"] if r["q"] == 19)
         lines.append(
-            f"PG22_REV1 flag_only_err={pg2['pg22_pgj_flag_only_err']:.2e} lamR_split={pg2['pg22_quartic_lambda_R_split_val']:.6f} box_3P1f={pg2['pg22_box_3P1f_RRR_vs_III'][0]:.4f}/{pg2['pg22_box_3P1f_RRR_vs_III'][1]:.4f}"
+            f"PG22_REV2 flag_only_err={pg2['pg22_pgj_flag_only_err']:.2e} lamR_split={pg2['pg22_quartic_lambda_R_split_val']:.6f} box_3P1f={pg2['pg22_box_3P1f_RRR_vs_III'][0]:.4f}/{pg2['pg22_box_3P1f_RRR_vs_III'][1]:.4f} q19_ri_exp={q19_ri:.10f}"
         )
         lines.append(
             f"CPP17_CROSSCHECK={cpp['status']} max_diff_pg2_320={cpp['max_abs_diff_pg2_320_ag']:.3e} max_diff_so_321={cpp['max_abs_diff_so_321_a']:.3e} pg22_stab_qr_rank={cpp['pg22_stab_householder']['rank']}"
